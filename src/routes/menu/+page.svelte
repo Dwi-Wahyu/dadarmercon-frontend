@@ -65,7 +65,7 @@
 	}
 </script>
 
-<div class="mx-auto flex min-h-dvh max-w-2xl flex-col bg-background shadow-xl">
+<div class="mx-auto flex min-h-dvh max-w-md flex-col bg-background shadow-[0_0_0_1px_var(--color-border)]">
 	<header class="sticky top-0 z-20 flex h-16 items-center gap-2 border-b border-border/70 bg-background/95 px-3 backdrop-blur">
 		<a
 			href="/"

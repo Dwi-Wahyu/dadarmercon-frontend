@@ -7,6 +7,7 @@
 	import { syncActiveGuestOrders, syncGuestOrderById } from '$lib/guest';
 	import { myOrderIds } from '$lib/stores';
 	import { wsClient } from '$lib/ws';
+	import FirstVisitNotice from '$lib/components/FirstVisitNotice.svelte';
 
 	let { children, data } = $props();
 
@@ -72,3 +73,7 @@
 <div class="min-h-dvh bg-[#fbe3e3] text-foreground">
 	{@render children()}
 </div>
+
+{#if !page.url.pathname.startsWith('/owner') && !page.url.pathname.startsWith('/superadmin')}
+	<FirstVisitNotice />
+{/if}
