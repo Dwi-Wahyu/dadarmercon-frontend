@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { goto, invalidateAll } from '$app/navigation';
-	import { ArrowRight, Loader2 } from 'lucide-svelte';
+	import { ArrowRight, FlaskConical, Loader2, Power } from 'lucide-svelte';
 	import Skeleton from '$lib/components/Skeleton.svelte';
 	import { apiFetch, ApiError } from '$lib/api';
 	import { rupiah } from '$lib/format';
@@ -14,6 +14,7 @@
 	let isTrial = $state(false);
 	let cfgInit = $state(false);
 	let savingCfg = $state(false);
+	let togglingTrial = $state(false);
 
 	$effect(() => {
 		data.platformConfig.then((c) => {
@@ -26,6 +27,28 @@
 			}
 		});
 	});
+
+	async function toggleTrialMode(nextTrial: boolean) {
+		togglingTrial = true;
+		try {
+			await apiFetch('/api/superadmin/config', {
+				method: 'PATCH',
+				auth: true,
+				body: JSON.stringify({ is_trial: nextTrial })
+			});
+			isTrial = nextTrial;
+			await invalidateAll();
+			globalToast.success(
+				nextTrial
+					? 'Mode Uji Coba (Trial) diaktifkan. Tagihan layanan digratiskan (Rp 0).'
+					: 'Mode Uji Coba (Trial) dinonaktifkan. Penagihan komisi normal aktif.'
+			);
+		} catch (err) {
+			globalToast.error(err instanceof ApiError ? err.message : 'Gagal mengubah status Mode Trial.');
+		} finally {
+			togglingTrial = false;
+		}
+	}
 
 	async function savePlatformConfig(e: Event) {
 		e.preventDefault();
@@ -90,11 +113,48 @@
 			<Skeleton variant="card" count={2} />
 		{:then stats}
 			{#if stats}
-				{#if stats.is_trial}
-					<div class="rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs font-bold text-amber-900">
-						Mode Uji Coba Aktif — Tagihan layanan digratiskan (Rp 0), namun simulasi komisi tetap dicatat untuk evaluasi.
+				<div
+					class="flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-xs {stats.is_trial
+						? 'border-amber-300 bg-amber-50 text-amber-900'
+						: 'border-done/30 bg-done-soft/60 text-foreground'}"
+				>
+					<div class="flex items-start gap-2.5 sm:items-center">
+						<span
+							class="mt-0.5 grid size-8 shrink-0 place-items-center rounded-xl sm:mt-0 {stats.is_trial
+								? 'bg-amber-200/70 text-amber-900'
+								: 'bg-done/15 text-done'}"
+						>
+							<FlaskConical class="size-4" />
+						</span>
+						<div>
+							<p class="font-extrabold">
+								{stats.is_trial
+									? 'Mode Uji Coba Aktif'
+									: 'Mode Penagihan Normal Aktif (Trial Nonaktif)'}
+							</p>
+							<p class="mt-0.5 font-medium opacity-85">
+								{stats.is_trial
+									? 'Tagihan layanan digratiskan (Rp 0), namun simulasi komisi tetap dicatat untuk evaluasi.'
+									: 'Komisi layanan harian dihitung dan ditagihkan normal sesuai konfigurasi tarif.'}
+							</p>
+						</div>
 					</div>
-				{/if}
+					<button
+						type="button"
+						disabled={togglingTrial || savingCfg}
+						onclick={() => toggleTrialMode(!stats.is_trial)}
+						class="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl px-3.5 text-xs font-extrabold transition disabled:opacity-50 {stats.is_trial
+							? 'bg-amber-900 text-white hover:bg-amber-950'
+							: 'border border-border bg-card text-foreground hover:bg-muted'}"
+					>
+						{#if togglingTrial}
+							<Loader2 class="size-3.5 animate-spin" />
+						{:else}
+							<Power class="size-3.5" />
+						{/if}
+						<span>{stats.is_trial ? 'Nonaktifkan Mode Trial' : 'Nyalakan Mode Trial'}</span>
+					</button>
+				</div>
 				<div class="grid grid-cols-2 gap-3 sm:grid-cols-4">
 					<div class="rounded-2xl border border-border bg-card p-4 shadow-sm">
 						<p class="text-xs font-bold text-muted-foreground">Komisi Hari Ini</p>
