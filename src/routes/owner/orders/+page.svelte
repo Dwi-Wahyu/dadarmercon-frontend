@@ -514,7 +514,7 @@
 					</div>
 				{:else}
 					<p class="rounded-xl border border-border bg-card p-6 text-center text-sm text-muted-foreground">
-						Preview bukti belum tersedia (periksa konfigurasi R2).
+						Preview bukti belum tersedia.
 					</p>
 				{/if}
 

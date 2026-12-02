@@ -146,7 +146,7 @@
 				body: JSON.stringify({ qris_image_key: presigned.object_key })
 			});
 			await Promise.all([invalidate('app:admin-config'), invalidate('app:config')]);
-			showToast('Gambar QRIS statis berhasil diunggah ke R2.');
+			showToast('Gambar QRIS statis berhasil diunggah');
 		} catch (err) {
 			errorMsg = err instanceof Error ? err.message : 'Gagal mengunggah gambar QRIS.';
 		} finally {

@@ -1210,7 +1210,7 @@
 							</div>
 
 							<div>
-								<p class="text-xs font-bold">Foto Produk (R2, JPG/PNG/WebP, maks 2 MB)</p>
+								<p class="text-xs font-bold">Foto Produk (JPG/PNG/WebP, maks 2 MB)</p>
 								{#if mImagePreviewUrl || mImageUrl}
 									<div class="mt-1.5 overflow-hidden rounded-xl border border-border bg-background">
 										<img src={mImagePreviewUrl ?? mImageUrl ?? ''} alt="Preview produk" class="h-32 w-full object-cover" />
