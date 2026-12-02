@@ -1,9 +1,10 @@
 <script lang="ts">
 	import { goto, invalidateAll } from '$app/navigation';
-	import { ArrowRight, CheckCircle2, Loader2 } from 'lucide-svelte';
+	import { ArrowRight, Loader2 } from 'lucide-svelte';
 	import Skeleton from '$lib/components/Skeleton.svelte';
 	import { apiFetch, ApiError } from '$lib/api';
 	import { rupiah } from '$lib/format';
+	import { toast as globalToast } from '$lib/toast.svelte';
 
 	let { data } = $props();
 
@@ -13,7 +14,6 @@
 	let isTrial = $state(false);
 	let cfgInit = $state(false);
 	let savingCfg = $state(false);
-	let toast = $state('');
 
 	$effect(() => {
 		data.platformConfig.then((c) => {
@@ -42,10 +42,9 @@
 				})
 			});
 			await invalidateAll();
-			toast = 'Tarif platform disimpan.';
-			setTimeout(() => (toast = ''), 3000);
+			globalToast.success('Tarif platform disimpan.');
 		} catch (err) {
-			toast = err instanceof ApiError ? err.message : 'Gagal menyimpan konfigurasi.';
+			globalToast.error(err instanceof ApiError ? err.message : 'Gagal menyimpan konfigurasi.');
 		} finally {
 			savingCfg = false;
 		}
@@ -84,12 +83,7 @@
 			</div>
 		</div>
 
-		{#if toast}
-			<div class="flex items-center gap-2 rounded-xl bg-done px-4 py-2.5 text-sm font-bold text-white">
-				<CheckCircle2 class="size-4" />
-				<span>{toast}</span>
-			</div>
-		{/if}
+
 
 		{#await data.analytics}
 			<Skeleton variant="kpi" count={4} />

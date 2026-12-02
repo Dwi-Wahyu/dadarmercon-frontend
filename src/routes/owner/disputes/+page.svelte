@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { invalidate } from '$app/navigation';
-	import { ImageOff, Scale, X } from 'lucide-svelte';
+	import { ImageOff, Loader2, Scale, X } from 'lucide-svelte';
 	import Skeleton from '$lib/components/Skeleton.svelte';
 	import { createAsyncResource } from '$lib/async.svelte';
 	import { apiFetch, ApiError } from '$lib/api';
@@ -56,6 +56,7 @@
 	let confirmSend = $state(false);
 	let zoomUrl = $state<string | null>(null);
 	let busy = $state(false);
+	let busyAction = $state<'review' | 'reject' | 'approve' | 'send' | null>(null);
 	let drawerOrder = $state<Order | null>(null);
 
 	const isOwner = $derived($authSession?.role === 'owner');
@@ -91,6 +92,7 @@
 
 	async function startReview(d: AdminDispute) {
 		busy = true;
+		busyAction = 'review';
 		try {
 			await apiFetch(`/api/admin/disputes/${d.id}`, {
 				method: 'PATCH',
@@ -107,6 +109,7 @@
 			toast.error(err instanceof ApiError ? err.message : 'Gagal memperbarui sengketa.');
 		} finally {
 			busy = false;
+			busyAction = null;
 		}
 	}
 
@@ -126,6 +129,7 @@
 			: 'rejected';
 
 		busy = true;
+		busyAction = approved ? 'approve' : 'reject';
 		try {
 			await apiFetch(`/api/admin/disputes/${d.id}`, {
 				method: 'PATCH',
@@ -151,11 +155,13 @@
 			toast.error(err instanceof ApiError ? err.message : 'Gagal memperbarui sengketa.');
 		} finally {
 			busy = false;
+			busyAction = null;
 		}
 	}
 
 	async function confirmRefundSent(d: AdminDispute) {
 		busy = true;
+		busyAction = 'send';
 		try {
 			await apiFetch(`/api/admin/disputes/${d.id}/mark-sent`, {
 				method: 'POST',
@@ -169,6 +175,7 @@
 			toast.error(err instanceof ApiError ? err.message : 'Gagal menandai pengiriman dana.');
 		} finally {
 			busy = false;
+			busyAction = null;
 		}
 	}
 </script>
@@ -531,8 +538,11 @@
 										type="button"
 										disabled={busy}
 										onclick={() => confirmRefundSent(d)}
-										class="inline-flex h-11 items-center justify-center rounded-md bg-primary px-5 text-sm font-semibold text-on-primary hover:bg-primary-strong disabled:opacity-50"
+										class="inline-flex h-11 items-center justify-center gap-1.5 rounded-md bg-primary px-5 text-sm font-semibold text-on-primary hover:bg-primary-strong disabled:opacity-50"
 									>
+										{#if busyAction === 'send'}
+											<Loader2 class="size-4 animate-spin" aria-hidden="true" />
+										{/if}
 										Ya, Sudah Dikirim
 									</button>
 								{:else}
@@ -552,8 +562,11 @@
 										type="button"
 										disabled={busy}
 										onclick={() => startReview(d)}
-										class="inline-flex h-11 items-center justify-center rounded-md border border-border bg-card px-4 text-sm font-semibold hover:bg-background disabled:opacity-50"
+										class="inline-flex h-11 items-center justify-center gap-1.5 rounded-md border border-border bg-card px-4 text-sm font-semibold hover:bg-background disabled:opacity-50"
 									>
+										{#if busyAction === 'review'}
+											<Loader2 class="size-4 animate-spin" aria-hidden="true" />
+										{/if}
 										Mulai Tinjau
 									</button>
 								{/if}
@@ -561,16 +574,22 @@
 									type="button"
 									disabled={busy}
 									onclick={() => decide(d, false)}
-									class="inline-flex h-11 items-center justify-center rounded-md border border-primary/40 bg-card px-4 text-sm font-semibold text-primary-strong hover:bg-primary/10 disabled:opacity-50"
+									class="inline-flex h-11 items-center justify-center gap-1.5 rounded-md border border-primary/40 bg-card px-4 text-sm font-semibold text-primary-strong hover:bg-primary/10 disabled:opacity-50"
 								>
+									{#if busyAction === 'reject'}
+										<Loader2 class="size-4 animate-spin" aria-hidden="true" />
+									{/if}
 									{isRefund ? 'Tolak Refund' : 'Tolak Komplain'}
 								</button>
 								<button
 									type="button"
 									disabled={busy}
 									onclick={() => decide(d, true)}
-									class="inline-flex h-11 items-center justify-center rounded-md bg-primary px-5 text-sm font-semibold text-on-primary hover:bg-primary-strong disabled:opacity-50"
+									class="inline-flex h-11 items-center justify-center gap-1.5 rounded-md bg-primary px-5 text-sm font-semibold text-on-primary hover:bg-primary-strong disabled:opacity-50"
 								>
+									{#if busyAction === 'approve'}
+										<Loader2 class="size-4 animate-spin" aria-hidden="true" />
+									{/if}
 									{isRefund ? `Setujui Refund ${rupiah(d.amount_cents)}` : 'Tandai Selesai'}
 								</button>
 							</div>

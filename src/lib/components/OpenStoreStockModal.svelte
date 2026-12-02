@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { PackageCheck } from 'lucide-svelte';
+	import { Loader2, PackageCheck } from 'lucide-svelte';
 	import { isItemTracked } from '$lib/stock';
 	import type { Addon, MenuItem } from '$lib/types';
 
@@ -93,16 +93,18 @@
 					type="button"
 					disabled={busy}
 					onclick={onUseCurrentStock}
-					class="inline-flex h-10 items-center justify-center rounded-xl border border-border bg-card px-4 text-sm font-bold text-foreground hover:bg-muted disabled:opacity-50"
+					class="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-border bg-card px-4 text-sm font-bold text-foreground hover:bg-muted disabled:opacity-50"
 				>
+					{#if busy}<Loader2 class="size-4 animate-spin" aria-hidden="true" />{/if}
 					Pakai Stok Saat Ini
 				</button>
 				<button
 					type="button"
 					disabled={busy}
 					onclick={onGoToDailyStock}
-					class="inline-flex h-10 items-center justify-center rounded-xl bg-primary px-4 text-sm font-bold text-on-primary hover:bg-primary-strong disabled:opacity-50"
+					class="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl bg-primary px-4 text-sm font-bold text-on-primary hover:bg-primary-strong disabled:opacity-50"
 				>
+					{#if busy}<Loader2 class="size-4 animate-spin" aria-hidden="true" />{/if}
 					Input Stok Hari Ini
 				</button>
 			</div>

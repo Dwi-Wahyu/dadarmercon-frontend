@@ -33,6 +33,7 @@
 	let savingProfile = $state(false);
 	let savingHours = $state(false);
 	let uploadingQr = $state(false);
+	let resettingQr = $state(false);
 	let openModal = $state(false);
 	let togglingStore = $state(false);
 	let errorMsg = $state('');
@@ -60,7 +61,12 @@
 		globalToast.success(msg);
 	}
 
-	async function setStoreMode(mode: OpenMode) {
+	function showError(msg: string) {
+		errorMsg = msg;
+		globalToast.error(msg);
+	}
+
+	async function setStoreMode(mode: OpenMode): Promise<boolean> {
 		togglingStore = true;
 		try {
 			await apiFetch('/api/config', {
@@ -70,8 +76,10 @@
 			});
 			openMode = mode;
 			await Promise.all([invalidate('app:admin-config'), invalidate('app:config')]);
+			return true;
 		} catch (err) {
-			errorMsg = err instanceof ApiError ? err.message : 'Gagal mengubah status toko.';
+			showError(err instanceof ApiError ? err.message : 'Gagal mengubah status toko.');
+			return false;
 		} finally {
 			togglingStore = false;
 		}
@@ -101,7 +109,7 @@
 			await Promise.all([invalidate('app:admin-config'), invalidate('app:config')]);
 			showToast('Pengaturan kedai & QRIS disimpan.');
 		} catch (err) {
-			errorMsg = err instanceof ApiError ? err.message : 'Gagal menyimpan pengaturan.';
+			showError(err instanceof ApiError ? err.message : 'Gagal menyimpan pengaturan.');
 		} finally {
 			savingProfile = false;
 		}
@@ -113,7 +121,7 @@
 		if (!file) return;
 		const err = validateUploadFile(file, UPLOAD_RULES.storeQris);
 		if (err) {
-			errorMsg = err;
+			showError(err);
 			input.value = '';
 			return;
 		}
@@ -146,9 +154,9 @@
 				body: JSON.stringify({ qris_image_key: presigned.object_key })
 			});
 			await Promise.all([invalidate('app:admin-config'), invalidate('app:config')]);
-			showToast('Gambar QRIS statis berhasil diunggah');
+			showToast('Gambar QRIS statis berhasil diunggah.');
 		} catch (err) {
-			errorMsg = err instanceof Error ? err.message : 'Gagal mengunggah gambar QRIS.';
+			showError(err instanceof Error ? err.message : 'Gagal mengunggah gambar QRIS.');
 		} finally {
 			input.value = '';
 			uploadingQr = false;
@@ -157,6 +165,7 @@
 
 	async function resetQrisImage() {
 		errorMsg = '';
+		resettingQr = true;
 		try {
 			await apiFetch('/api/config', {
 				method: 'PATCH',
@@ -166,7 +175,9 @@
 			await Promise.all([invalidate('app:admin-config'), invalidate('app:config')]);
 			showToast('Gambar QRIS dihapus.');
 		} catch (err) {
-			errorMsg = err instanceof ApiError ? err.message : 'Gagal menghapus gambar QRIS.';
+			showError(err instanceof ApiError ? err.message : 'Gagal menghapus gambar QRIS.');
+		} finally {
+			resettingQr = false;
 		}
 	}
 
@@ -183,7 +194,7 @@
 			await Promise.all([invalidate('app:admin-config'), invalidate('app:config')]);
 			showToast('Jam operasional berhasil disimpan.');
 		} catch (err) {
-			errorMsg = err instanceof ApiError ? err.message : 'Gagal menyimpan jam operasional.';
+			showError(err instanceof ApiError ? err.message : 'Gagal menyimpan jam operasional.');
 		} finally {
 			savingHours = false;
 		}
@@ -228,26 +239,30 @@
 							disabled={togglingStore}
 							aria-checked={status.open}
 							aria-label="Toggle status kedai"
-							onclick={() => {
+							onclick={async () => {
 								if (status.open) {
-									setStoreMode('closed').then(() => showToast('Kedai ditutup sementara.'));
+									if (await setStoreMode('closed')) showToast('Kedai ditutup sementara.');
 								} else {
 									openModal = true;
 								}
 							}}
 							class="grid h-11 place-items-center px-1"
 						>
-							<span
-								class="relative inline-flex h-6 w-11 items-center rounded-full p-0.5 transition-colors {status.open
-									? 'bg-done'
-									: 'bg-muted-foreground/45'}"
-							>
+							{#if togglingStore}
+								<Loader2 class="size-4 animate-spin text-muted-foreground" aria-hidden="true" />
+							{:else}
 								<span
-									class="size-5 rounded-full bg-white shadow transition-transform {status.open
-										? 'translate-x-5'
-										: 'translate-x-0'}"
-								></span>
-							</span>
+									class="relative inline-flex h-6 w-11 items-center rounded-full p-0.5 transition-colors {status.open
+										? 'bg-done'
+										: 'bg-muted-foreground/45'}"
+								>
+									<span
+										class="size-5 rounded-full bg-white shadow transition-transform {status.open
+											? 'translate-x-5'
+											: 'translate-x-0'}"
+									></span>
+								</span>
+							{/if}
 						</button>
 					</div>
 
@@ -259,10 +274,16 @@
 							<button
 								type="button"
 								disabled={togglingStore}
-								onclick={() => setStoreMode('auto').then(() => showToast('Status mengikuti jadwal mingguan.'))}
-								class="inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold text-primary hover:bg-primary/10"
+								onclick={async () => {
+									if (await setStoreMode('auto')) showToast('Status mengikuti jadwal mingguan.');
+								}}
+								class="inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold text-primary hover:bg-primary/10 disabled:opacity-50"
 							>
-								<RotateCcw class="size-3.5" />
+								{#if togglingStore}
+									<Loader2 class="size-3.5 animate-spin" aria-hidden="true" />
+								{:else}
+									<RotateCcw class="size-3.5" aria-hidden="true" />
+								{/if}
 								Ikuti jadwal otomatis
 							</button>
 						{/if}
@@ -353,9 +374,11 @@
 								{#if cfg.qris_image_url}
 									<button
 										type="button"
+										disabled={resettingQr}
 										onclick={resetQrisImage}
-										class="rounded-xl px-3 py-2 text-xs font-bold text-muted-foreground hover:text-foreground"
+										class="inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold text-muted-foreground hover:text-foreground disabled:opacity-50"
 									>
+										{#if resettingQr}<Loader2 class="size-3.5 animate-spin" aria-hidden="true" />{/if}
 										Reset
 									</button>
 								{/if}
@@ -377,8 +400,11 @@
 						</label>
 						<button
 							type="button"
-							onclick={() => playNotificationChime('proof')}
-							class="rounded-lg border border-border px-3 py-1 text-xs"
+							onclick={() => {
+								playNotificationChime('proof');
+								showToast('Suara notifikasi diputar.');
+							}}
+							class="rounded-lg border border-border px-3 py-1 text-xs hover:bg-muted"
 						>
 							Tes Suara
 						</button>
@@ -461,14 +487,16 @@
 		busy={togglingStore}
 		onClose={() => (openModal = false)}
 		onUseCurrentStock={async () => {
-			await setStoreMode('open');
-			openModal = false;
-			showToast('Kedai sekarang buka dengan stok saat ini.');
+			if (await setStoreMode('open')) {
+				openModal = false;
+				showToast('Kedai sekarang buka dengan stok saat ini.');
+			}
 		}}
 		onGoToDailyStock={async () => {
-			await setStoreMode('open');
-			openModal = false;
-			await goto('/owner/products?tab=stock&edit=1');
+			if (await setStoreMode('open')) {
+				openModal = false;
+				await goto('/owner/products?tab=stock&edit=1');
+			}
 		}}
 	/>
 {/if}

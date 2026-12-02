@@ -39,6 +39,7 @@
 	let search = $state('');
 	let catFilter = $state('all');
 	let busy = $state(false);
+	let busyKey = $state<string | null>(null);
 
 	// Daily Stock Edit Mode
 	let editingStock = $state(false);
@@ -114,6 +115,10 @@
 		globalToast.success(msg);
 	}
 
+	function showError(msg: string) {
+		globalToast.error(msg);
+	}
+
 	function slugify(s: string): string {
 		return s
 			.toLowerCase()
@@ -165,7 +170,7 @@
 			const raw = rawStockValue(key, item.stock).trim();
 			const n = Number(raw);
 			if (raw === '' || !Number.isFinite(n) || n < 0) {
-				showToast('Semua jumlah stok harian harus berupa angka >= 0.');
+				showError('Semua jumlah stok harian harus berupa angka >= 0.');
 				return;
 			}
 			const nextVal = Math.floor(n);
@@ -191,13 +196,14 @@
 			exitStockEdit();
 			showToast('Stok harian disimpan dan dikunci.');
 		} catch (err) {
-			showToast(err instanceof ApiError ? err.message : 'Gagal menyimpan stok harian.');
+			showError(err instanceof ApiError ? err.message : 'Gagal menyimpan stok harian.');
 		} finally {
 			busy = false;
 		}
 	}
 
 	async function toggleTrackStock(kind: 'menu' | 'addon', id: string, tracked: boolean) {
+		busyKey = `track:${kind}:${id}`;
 		try {
 			await apiFetch('/api/admin/stock/tracking', {
 				method: 'PATCH',
@@ -205,8 +211,11 @@
 				body: JSON.stringify({ kind, id, tracked })
 			});
 			await invalidate('app:admin-menu');
+			showToast(tracked ? 'Item ditambahkan ke Stok Harian.' : 'Item dilepas dari Stok Harian.');
 		} catch (err) {
-			showToast(err instanceof ApiError ? err.message : 'Gagal memperbarui pelacakan stok.');
+			showError(err instanceof ApiError ? err.message : 'Gagal memperbarui pelacakan stok.');
+		} finally {
+			busyKey = null;
 		}
 	}
 
@@ -375,26 +384,33 @@
 		}
 	}
 
-	async function toggleMenuAvail(id: string) {
+	async function toggleMenuAvail(item: AdminMenuItem) {
+		busyKey = `menu-avail:${item.id}`;
 		try {
-			await apiFetch(`/api/admin/menu/${id}/toggle-availability`, {
+			await apiFetch(`/api/admin/menu/${item.id}/toggle-availability`, {
 				method: 'PATCH',
 				auth: true
 			});
 			await invalidate('app:admin-menu');
+			showToast(item.available ? `${item.name} ditandai habis.` : `${item.name} ditandai tersedia.`);
 		} catch (err) {
-			showToast(err instanceof ApiError ? err.message : 'Gagal mengubah status.');
+			showError(err instanceof ApiError ? err.message : 'Gagal mengubah status.');
+		} finally {
+			busyKey = null;
 		}
 	}
 
 	async function removeMenu(id: string) {
 		if (!confirm('Hapus menu ini? (Soft-delete jika ada pesanan aktif)')) return;
+		busyKey = `menu-del:${id}`;
 		try {
 			await apiFetch(`/api/admin/menu/${id}`, { method: 'DELETE', auth: true });
 			await invalidate('app:admin-menu');
 			showToast('Menu dihapus / dinonaktifkan.');
 		} catch (err) {
-			showToast(err instanceof ApiError ? err.message : 'Gagal menghapus menu.');
+			showError(err instanceof ApiError ? err.message : 'Gagal menghapus menu.');
+		} finally {
+			busyKey = null;
 		}
 	}
 
@@ -460,25 +476,40 @@
 			await invalidate('app:admin-menu');
 			showToast('Add-on berhasil disimpan.');
 		} catch (err) {
-			showToast(err instanceof ApiError ? err.message : 'Gagal menyimpan add-on.');
+			showError(err instanceof ApiError ? err.message : 'Gagal menyimpan add-on.');
 		} finally {
 			busy = false;
 		}
 	}
 
-	async function toggleAddonAvail(id: string) {
-		await apiFetch(`/api/admin/addons/${id}/toggle-availability`, {
-			method: 'PATCH',
-			auth: true
-		});
-		await invalidate('app:admin-menu');
+	async function toggleAddonAvail(addon: AdminAddon) {
+		busyKey = `addon-avail:${addon.id}`;
+		try {
+			await apiFetch(`/api/admin/addons/${addon.id}/toggle-availability`, {
+				method: 'PATCH',
+				auth: true
+			});
+			await invalidate('app:admin-menu');
+			showToast(addon.available ? `${addon.name} ditandai habis.` : `${addon.name} ditandai tersedia.`);
+		} catch (err) {
+			showError(err instanceof ApiError ? err.message : 'Gagal mengubah status add-on.');
+		} finally {
+			busyKey = null;
+		}
 	}
 
 	async function removeAddon(id: string) {
 		if (!confirm('Hapus add-on ini?')) return;
-		await apiFetch(`/api/admin/addons/${id}`, { method: 'DELETE', auth: true });
-		await invalidate('app:admin-menu');
-		showToast('Add-on dihapus.');
+		busyKey = `addon-del:${id}`;
+		try {
+			await apiFetch(`/api/admin/addons/${id}`, { method: 'DELETE', auth: true });
+			await invalidate('app:admin-menu');
+			showToast('Add-on dihapus.');
+		} catch (err) {
+			showError(err instanceof ApiError ? err.message : 'Gagal menghapus add-on.');
+		} finally {
+			busyKey = null;
+		}
 	}
 
 	async function saveCategory(e: Event) {
@@ -513,7 +544,7 @@
 			await invalidate('app:admin-menu');
 			showToast('Kategori disimpan.');
 		} catch (err) {
-			showToast(err instanceof ApiError ? err.message : 'Gagal menyimpan kategori.');
+			showError(err instanceof ApiError ? err.message : 'Gagal menyimpan kategori.');
 		} finally {
 			busy = false;
 		}
@@ -521,12 +552,15 @@
 
 	async function removeCategory(id: string) {
 		if (!confirm('Hapus kategori ini?')) return;
+		busyKey = `cat-del:${id}`;
 		try {
 			await apiFetch(`/api/admin/categories/${id}`, { method: 'DELETE', auth: true });
 			await invalidate('app:admin-menu');
 			showToast('Kategori dihapus.');
 		} catch (err) {
-			showToast(err instanceof ApiError ? err.message : 'Gagal menghapus kategori.');
+			showError(err instanceof ApiError ? err.message : 'Gagal menghapus kategori.');
+		} finally {
+			busyKey = null;
 		}
 	}
 </script>
@@ -865,11 +899,15 @@
 							<div class="flex items-center justify-between border-t border-border/60 pt-2.5">
 								<button
 									type="button"
-									onclick={() => toggleMenuAvail(item.id)}
-									class="inline-flex shrink-0 items-center whitespace-nowrap rounded-full px-3 py-1 text-xs font-extrabold {item.available
+									disabled={busyKey === `menu-avail:${item.id}`}
+									onclick={() => toggleMenuAvail(item)}
+									class="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1 text-xs font-extrabold disabled:opacity-60 {item.available
 										? 'bg-done-soft text-done'
 										: 'bg-muted text-muted-foreground'}"
 								>
+									{#if busyKey === `menu-avail:${item.id}`}
+										<Loader2 class="size-3 animate-spin" />
+									{/if}
 									{item.available ? 'Tersedia' : 'Habis'}
 								</button>
 
@@ -885,11 +923,16 @@
 										</button>
 										<button
 											type="button"
+											disabled={busyKey === `menu-del:${item.id}`}
 											onclick={() => removeMenu(item.id)}
-											class="grid size-8 place-items-center rounded-lg border border-border text-primary-strong hover:bg-primary/10"
+											class="grid size-8 place-items-center rounded-lg border border-border text-primary-strong hover:bg-primary/10 disabled:opacity-60"
 											title="Hapus"
 										>
-											<Trash2 class="size-3.5" />
+											{#if busyKey === `menu-del:${item.id}`}
+												<Loader2 class="size-3.5 animate-spin" />
+											{:else}
+												<Trash2 class="size-3.5" />
+											{/if}
 										</button>
 									</div>
 								{/if}
@@ -928,11 +971,15 @@
 									<td class="p-3 text-center whitespace-nowrap">
 										<button
 											type="button"
-											onclick={() => toggleAddonAvail(a.id)}
-											class="inline-flex shrink-0 items-center whitespace-nowrap rounded-full px-3 py-1 text-xs font-extrabold {a.available
+											disabled={busyKey === `addon-avail:${a.id}`}
+											onclick={() => toggleAddonAvail(a)}
+											class="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1 text-xs font-extrabold disabled:opacity-60 {a.available
 												? 'bg-done-soft text-done'
 												: 'bg-muted text-muted-foreground'}"
 										>
+											{#if busyKey === `addon-avail:${a.id}`}
+												<Loader2 class="size-3 animate-spin" />
+											{/if}
 											{a.available ? 'Tersedia' : 'Habis'}
 										</button>
 									</td>
@@ -947,10 +994,15 @@
 											</button>
 											<button
 												type="button"
+												disabled={busyKey === `addon-del:${a.id}`}
 												onclick={() => removeAddon(a.id)}
-												class="rounded-lg border border-border p-1.5 text-primary-strong"
+												class="rounded-lg border border-border p-1.5 text-primary-strong disabled:opacity-60"
 											>
-												<Trash2 class="size-3.5" />
+												{#if busyKey === `addon-del:${a.id}`}
+													<Loader2 class="size-3.5 animate-spin" />
+												{:else}
+													<Trash2 class="size-3.5" />
+												{/if}
 											</button>
 										</td>
 									{/if}
@@ -1042,7 +1094,8 @@
 								<input required bind:value={cLabel} placeholder="Nama Kategori" class="min-h-10 min-w-0 flex-1 rounded-lg border border-border bg-card px-3" />
 								<input bind:value={cSlug} placeholder="Slug" class="min-h-10 w-28 rounded-lg border border-border bg-card px-3" />
 								<input type="number" bind:value={cOrder} class="min-h-10 w-16 rounded-lg border border-border bg-card px-2 text-center" />
-								<button type="submit" disabled={busy} class="h-10 rounded-lg bg-primary px-3 text-xs font-bold text-on-primary">
+								<button type="submit" disabled={busy} class="inline-flex h-10 items-center gap-1.5 rounded-lg bg-primary px-3 text-xs font-bold text-on-primary disabled:opacity-50">
+									{#if busy}<Loader2 class="size-3.5 animate-spin" />{/if}
 									{editingCatId ? 'Simpan' : 'Tambah'}
 								</button>
 							</form>
@@ -1069,10 +1122,15 @@
 											{#if !c.is_default}
 												<button
 													type="button"
+													disabled={busyKey === `cat-del:${c.id}`}
 													onclick={() => removeCategory(c.id)}
-													class="rounded-lg border border-border p-1.5 text-primary-strong"
+													class="rounded-lg border border-border p-1.5 text-primary-strong disabled:opacity-60"
 												>
-													<Trash2 class="size-3.5" />
+													{#if busyKey === `cat-del:${c.id}`}
+														<Loader2 class="size-3.5 animate-spin" />
+													{:else}
+														<Trash2 class="size-3.5" />
+													{/if}
 												</button>
 											{/if}
 										</div>
@@ -1307,8 +1365,9 @@
 								<input type="checkbox" bind:checked={aSpicy} class="size-4 accent-primary" />
 								Pedas
 							</label>
-							<button type="submit" disabled={busy} class="min-h-11 rounded-xl bg-primary font-bold text-on-primary">
-								Simpan Add-on
+							<button type="submit" disabled={busy} class="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-primary font-bold text-on-primary disabled:opacity-50">
+								{#if busy}<Loader2 class="size-4 animate-spin" />{/if}
+								<span>Simpan Add-on</span>
 							</button>
 						</form>
 					</div>

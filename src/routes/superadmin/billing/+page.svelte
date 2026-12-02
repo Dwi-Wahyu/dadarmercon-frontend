@@ -5,6 +5,7 @@
 	import { apiFetch, ApiError, uploadFileToPresignedUrl } from '$lib/api';
 	import { dateOnly, rupiah } from '$lib/format';
 	import { UPLOAD_RULES, validateUploadFile } from '$lib/image';
+	import { toast as globalToast } from '$lib/toast.svelte';
 	import type { BillingSummary } from '$lib/types';
 
 	let { data } = $props();
@@ -15,13 +16,13 @@
 	let notes = $state('');
 	let busy = $state(false);
 	let syncing = $state(false);
-	let toast = $state('');
 
 	function showToast(msg: string) {
-		toast = msg;
-		setTimeout(() => {
-			if (toast === msg) toast = '';
-		}, 3000);
+		globalToast.success(msg);
+	}
+
+	function showError(msg: string) {
+		globalToast.error(msg);
 	}
 
 	async function syncBilling() {
@@ -31,7 +32,7 @@
 			await invalidateAll();
 			showToast('Sinkronisasi tagihan harian selesai.');
 		} catch (err) {
-			showToast(err instanceof ApiError ? err.message : 'Gagal sinkronisasi.');
+			showError(err instanceof ApiError ? err.message : 'Gagal sinkronisasi.');
 		} finally {
 			syncing = false;
 		}
@@ -99,7 +100,7 @@
 		} catch (err) {
 			const msg = err instanceof Error ? err.message : 'Gagal menandai lunas.';
 			modalError = msg;
-			showToast(msg);
+			showError(msg);
 		} finally {
 			busy = false;
 		}
@@ -146,9 +147,7 @@
 			</div>
 		</div>
 
-		{#if toast}
-			<div class="rounded-xl bg-foreground px-4 py-2.5 text-sm font-bold text-white">{toast}</div>
-		{/if}
+
 
 		{#await data.billing}
 			<Skeleton variant="table" count={5} />

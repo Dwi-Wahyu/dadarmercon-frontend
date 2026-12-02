@@ -111,6 +111,7 @@
 	let soundActive = $state(true);
 	let pushSupported = $state(false);
 	let pushEnabled = $state(false);
+	let pushBusy = $state(false);
 
 	onMount(() => {
 		try {
@@ -157,13 +158,23 @@
 		} catch {
 			// ignore
 		}
+		toast.success(soundActive ? 'Suara notifikasi diaktifkan.' : 'Suara notifikasi dimatikan.');
 	}
 
 	async function enableStaffPush() {
-		const ok = await subscribeWebPush({ auth: true });
-		if (ok) {
-			pushEnabled = true;
-			toast.success('Notifikasi Web Push aktif untuk kasir.');
+		pushBusy = true;
+		try {
+			const ok = await subscribeWebPush({ auth: true });
+			if (ok) {
+				pushEnabled = true;
+				toast.success('Notifikasi Web Push aktif untuk kasir.');
+			} else {
+				toast.error('Izin notifikasi ditolak atau gagal mengaktifkan push.');
+			}
+		} catch {
+			toast.error('Gagal mengaktifkan Web Push.');
+		} finally {
+			pushBusy = false;
 		}
 	}
 
@@ -418,8 +429,11 @@
 						e.stopPropagation();
 						extendEta(o.id, 5);
 					}}
-					class="inline-flex h-11 items-center rounded-md border border-border bg-background px-3 text-xs font-bold text-foreground tabular-nums transition-colors hover:border-primary/50 hover:bg-primary/10 disabled:opacity-60"
+					class="inline-flex h-11 items-center gap-1 rounded-md border border-border bg-background px-3 text-xs font-bold text-foreground tabular-nums transition-colors hover:border-primary/50 hover:bg-primary/10 disabled:opacity-60"
 				>
+					{#if busyKey === `${o.id}:eta:5`}
+						<Loader2 class="size-3.5 animate-spin" aria-hidden="true" />
+					{/if}
 					+5 mnt
 				</button>
 			</div>
@@ -519,6 +533,7 @@
 				{#if colId === 'waiting'}
 					<button
 						type="button"
+						disabled={busyKey?.startsWith(o.id)}
 						onclick={(e) => {
 							e.stopPropagation();
 							if (o.payment_status === 'paid') {
@@ -532,13 +547,16 @@
 								openDrawer(o);
 							}
 						}}
-						class="mt-3 inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl px-4 font-display text-base font-semibold transition-colors {o.payment_status ===
+						class="mt-3 inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl px-4 font-display text-base font-semibold transition-colors disabled:opacity-60 {o.payment_status ===
 						'claimed'
 							? 'bg-waiting text-white hover:bg-[#854d0e]'
 							: o.payment_status === 'paid'
 								? 'bg-cooking text-white hover:opacity-95'
 								: 'border-2 border-border bg-background text-foreground hover:border-primary/50'}"
 					>
+						{#if busyKey === `${o.id}:start_cooking`}
+							<Loader2 class="size-4 animate-spin" aria-hidden="true" />
+						{/if}
 						{o.payment_status === 'paid' ? 'Mulai Masak' : 'Cek Bukti Bayar'}
 					</button>
 				{:else if colId === 'cooking'}
@@ -614,10 +632,15 @@
 			{#if pushSupported && !pushEnabled}
 				<button
 					type="button"
+					disabled={pushBusy}
 					onclick={enableStaffPush}
-					class="inline-flex min-h-11 items-center gap-2 rounded-lg bg-primary px-3 text-sm font-bold text-on-primary transition-colors hover:bg-primary-strong"
+					class="inline-flex min-h-11 items-center gap-2 rounded-lg bg-primary px-3 text-sm font-bold text-on-primary transition-colors hover:bg-primary-strong disabled:opacity-60"
 				>
-					<Bell class="size-4 shrink-0" aria-hidden="true" />
+					{#if pushBusy}
+						<Loader2 class="size-4 shrink-0 animate-spin" aria-hidden="true" />
+					{:else}
+						<Bell class="size-4 shrink-0" aria-hidden="true" />
+					{/if}
 					<span>Aktifkan Push</span>
 				</button>
 			{:else if pushEnabled}
@@ -968,8 +991,11 @@
 												{ reject_reason: customReject.trim() || selectedRejectChip },
 												`Bukti #${queueLabel(o.queue_number)} ditolak — pelanggan diminta upload ulang.`
 											)}
-										class="min-h-11 rounded-xl bg-primary px-4 font-display text-sm font-semibold text-on-primary shadow-[0_3px_0_0_var(--color-primary-strong)] hover:bg-primary-strong disabled:opacity-60"
+										class="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl bg-primary px-4 font-display text-sm font-semibold text-on-primary shadow-[0_3px_0_0_var(--color-primary-strong)] hover:bg-primary-strong disabled:opacity-60"
 									>
+										{#if busyKey === `${o.id}:reject_payment`}
+											<Loader2 class="size-4 animate-spin" aria-hidden="true" />
+										{/if}
 										Kirim Penolakan
 									</button>
 								</div>
@@ -1031,8 +1057,11 @@
 												{ cancel_reason: customCancel.trim() || selectedCancelChip },
 												`Pesanan #${queueLabel(o.queue_number)} dipindahkan ke kolom Dibatalkan.`
 											)}
-										class="min-h-11 rounded-xl bg-primary px-4 font-display text-sm font-semibold text-on-primary shadow-[0_3px_0_0_var(--color-primary-strong)] hover:bg-primary-strong disabled:opacity-60"
+										class="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl bg-primary px-4 font-display text-sm font-semibold text-on-primary shadow-[0_3px_0_0_var(--color-primary-strong)] hover:bg-primary-strong disabled:opacity-60"
 									>
+										{#if busyKey === `${o.id}:cancel`}
+											<Loader2 class="size-4 animate-spin" aria-hidden="true" />
+										{/if}
 										Ya, Batalkan
 									</button>
 								</div>
@@ -1055,7 +1084,11 @@
 									)}
 								class="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl bg-done px-5 font-display text-base font-semibold text-white shadow-[0_4px_0_0_#14532d] transition-[transform,box-shadow,background-color] duration-150 hover:bg-[#166534] active:translate-y-[3px] active:shadow-[0_1px_0_0_#14532d] disabled:opacity-60 sm:text-lg"
 							>
-								<Check class="size-5" strokeWidth={3} aria-hidden="true" />
+								{#if busyKey === `${o.id}:verify_payment` || busyKey === `${o.id}:start_cooking`}
+									<Loader2 class="size-5 animate-spin" aria-hidden="true" />
+								{:else}
+									<Check class="size-5" strokeWidth={3} aria-hidden="true" />
+								{/if}
 								{o.payment_status === 'paid' ? 'Mulai Masak' : 'Verifikasi & Kerjakan'}
 							</button>
 
@@ -1093,7 +1126,11 @@
 									)}
 								class="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl bg-done px-5 font-display text-base font-semibold text-white shadow-[0_4px_0_0_#14532d] transition-[transform,box-shadow,background-color] duration-150 hover:bg-[#166534] active:translate-y-[3px] active:shadow-[0_1px_0_0_#14532d] disabled:opacity-60 sm:text-lg"
 							>
-								<Check class="size-5" strokeWidth={3} aria-hidden="true" />
+								{#if busyKey === `${o.id}:mark_done`}
+									<Loader2 class="size-5 animate-spin" aria-hidden="true" />
+								{:else}
+									<Check class="size-5" strokeWidth={3} aria-hidden="true" />
+								{/if}
 								Selesaikan Pesanan
 							</button>
 							<button

@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { invalidate } from '$app/navigation';
-	import { CheckCircle2, EyeOff, MessageSquare, Pin, Star } from 'lucide-svelte';
+	import { CheckCircle2, EyeOff, Loader2, MessageSquare, Pin, Star } from 'lucide-svelte';
 	import Skeleton from '$lib/components/Skeleton.svelte';
 	import { createAsyncResource } from '$lib/async.svelte';
 	import { apiFetch, ApiError } from '$lib/api';
@@ -35,13 +35,16 @@
 	let replyingId = $state<string | null>(null);
 	let replyText = $state('');
 	let busyId = $state<string | null>(null);
+	let busyAction = $state<string | null>(null);
 
 	async function patchReview(
 		rev: AdminReview,
 		patch: { status?: ReviewStatus; featured?: boolean; reply?: string },
-		msg: string
+		msg: string,
+		actionKey: string
 	) {
 		busyId = rev.id;
+		busyAction = `${rev.id}:${actionKey}`;
 		try {
 			await apiFetch(`/api/admin/reviews/${rev.id}`, {
 				method: 'PATCH',
@@ -55,6 +58,7 @@
 			toast.error(err instanceof ApiError ? err.message : 'Gagal memperbarui ulasan.');
 		} finally {
 			busyId = null;
+			busyAction = null;
 		}
 	}
 </script>
@@ -248,10 +252,14 @@
 												patchReview(
 													r,
 													{ reply: replyText.trim() || '' },
-													'Balasan disimpan.'
+													'Balasan disimpan.',
+													'reply'
 												)}
-											class="inline-flex h-11 items-center rounded-md bg-primary px-4 text-sm font-semibold text-on-primary hover:bg-primary-strong disabled:opacity-50"
+											class="inline-flex h-11 items-center gap-1.5 rounded-md bg-primary px-4 text-sm font-semibold text-on-primary hover:bg-primary-strong disabled:opacity-50"
 										>
+											{#if busyAction === `${r.id}:reply`}
+												<Loader2 class="size-4 animate-spin" aria-hidden="true" />
+											{/if}
 											Simpan Balasan
 										</button>
 									</div>
@@ -267,11 +275,16 @@
 											patchReview(
 												r,
 												{ status: 'published' },
-												'Testimoni ditayangkan di halaman pelanggan.'
+												'Testimoni ditayangkan di halaman pelanggan.',
+												'publish'
 											)}
 										class="inline-flex h-11 items-center gap-2 rounded-md bg-done px-3 text-sm font-semibold text-white hover:bg-[#166534] disabled:opacity-50"
 									>
-										<CheckCircle2 class="size-4" aria-hidden="true" />
+										{#if busyAction === `${r.id}:publish`}
+											<Loader2 class="size-4 animate-spin" aria-hidden="true" />
+										{:else}
+											<CheckCircle2 class="size-4" aria-hidden="true" />
+										{/if}
 										Tayangkan
 									</button>
 								{/if}
@@ -283,11 +296,16 @@
 											patchReview(
 												r,
 												{ status: 'hidden', featured: false },
-												'Testimoni disembunyikan.'
+												'Testimoni disembunyikan.',
+												'hide'
 											)}
 										class={rowBtnCls}
 									>
-										<EyeOff class="size-4" aria-hidden="true" />
+										{#if busyAction === `${r.id}:hide`}
+											<Loader2 class="size-4 animate-spin" aria-hidden="true" />
+										{:else}
+											<EyeOff class="size-4" aria-hidden="true" />
+										{/if}
 										Sembunyikan
 									</button>
 								{/if}
@@ -302,11 +320,16 @@
 												{ featured: !r.featured },
 												r.featured
 													? 'Sorotan dilepas.'
-													: 'Testimoni disorot di halaman pelanggan.'
+													: 'Testimoni disorot di halaman pelanggan.',
+												'feature'
 											)}
 										class="{rowBtnCls} {r.featured ? 'border-primary/50 text-primary' : ''}"
 									>
-										<Pin class="size-4" aria-hidden="true" />
+										{#if busyAction === `${r.id}:feature`}
+											<Loader2 class="size-4 animate-spin" aria-hidden="true" />
+										{:else}
+											<Pin class="size-4" aria-hidden="true" />
+										{/if}
 										{r.featured ? 'Lepas Sorotan' : 'Sorot'}
 									</button>
 								{/if}

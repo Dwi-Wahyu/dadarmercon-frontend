@@ -2,6 +2,7 @@
 	import { ArrowLeft, Download } from 'lucide-svelte';
 	import Skeleton from '$lib/components/Skeleton.svelte';
 	import { dateTimeOf, rupiah } from '$lib/format';
+	import { toast } from '$lib/toast.svelte';
 	import type { BillingLineItem } from '$lib/types';
 
 	let { data } = $props();
@@ -33,6 +34,7 @@
 		a.download = `billing-${periodStart}.csv`;
 		a.click();
 		URL.revokeObjectURL(url);
+		toast.success(`CSV billing-${periodStart}.csv berhasil diunduh.`);
 	}
 </script>
 
