@@ -6,7 +6,6 @@
 		Clock3,
 		History,
 		MapPin,
-		MessageCircle,
 		QrCode,
 		ScanLine,
 		Soup,
@@ -15,11 +14,16 @@
 		Wallet
 	} from 'lucide-svelte';
 	import Logo from '$lib/components/Logo.svelte';
+	import WhatsAppLink from '$lib/components/WhatsAppLink.svelte';
+	import { createAsyncResource } from '$lib/async.svelte';
 	import { dayName, getStoreOpenStatus, tableLabel } from '$lib/format';
 	import { syncActiveGuestOrders } from '$lib/guest';
 	import { activeGuestOrders, draftOrder, myOrderIds, setTableFromQr } from '$lib/stores';
 
 	let { data } = $props();
+
+	const configRes = createAsyncResource(() => data.config);
+	const reviewsRes = createAsyncResource(() => data.reviews);
 
 	$effect(() => {
 		if (browser && data.tableParam) {
@@ -43,14 +47,16 @@
 	const DAY_ORDER = [1, 2, 3, 4, 5, 6, 0];
 </script>
 
-<div class="mx-auto flex min-h-dvh w-full max-w-md flex-col overflow-x-clip bg-background shadow-[0_0_0_1px_var(--color-border)]">
+<div
+	class="mx-auto flex min-h-dvh w-full max-w-md flex-col overflow-x-clip bg-background shadow-[0_0_0_1px_var(--color-border)]"
+>
 	<header class="flex h-16 items-center justify-between px-4">
 		<a href="/" aria-label="Beranda">
 			<Logo />
 		</a>
 		<a
 			href="/history"
-			class="relative inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl px-3 text-sm font-bold text-foreground transition-colors hover:bg-primary/10"
+			class="relative inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-3 font-semibold text-foreground transition-colors duration-150 hover:bg-primary/10"
 		>
 			<History class="size-5" aria-hidden="true" />
 			Riwayat
@@ -77,15 +83,9 @@
 				height="933"
 				fetchpriority="high"
 			/>
-			{#await data.config}
-				<span
-					class="absolute top-3 left-3 inline-flex items-center gap-2 rounded-full bg-card px-3 py-2 text-sm font-bold text-muted-foreground shadow-md"
-				>
-					<span class="size-2 rounded-full bg-muted-foreground" aria-hidden="true"></span>
-					Memuat...
-				</span>
-			{:then cfg}
-				{@const status = getStoreOpenStatus(cfg.business_hours)}
+			{#if configRes.data}
+				{@const cfg = configRes.data}
+				{@const status = getStoreOpenStatus(cfg.business_hours, cfg.open_mode, cfg.closed_note)}
 				<span
 					class="absolute top-3 left-3 inline-flex items-center gap-2 rounded-full px-3 py-2 text-sm font-bold shadow-md {status.open
 						? 'bg-done-soft text-done'
@@ -99,7 +99,14 @@
 					></span>
 					{status.open ? 'Buka' : 'Tutup'} · {status.label}
 				</span>
-			{/await}
+			{:else}
+				<span
+					class="absolute top-3 left-3 inline-flex items-center gap-2 rounded-full bg-card px-3 py-2 text-sm font-bold text-muted-foreground shadow-md"
+				>
+					<span class="size-2 rounded-full bg-muted-foreground" aria-hidden="true"></span>
+					Memuat...
+				</span>
+			{/if}
 			<div class="p-5 pt-4">
 				<p class="text-sm font-bold tracking-wide text-on-primary/80 uppercase">Kantin Kampus</p>
 				<h1 class="mt-1 text-[2.1rem] font-bold text-balance">Dadar pedas, pesan tanpa antre.</h1>
@@ -150,40 +157,55 @@
 			</ol>
 		</section>
 
-		{#await data.reviews then reviews}
-			{#if reviews && reviews.length > 0}
-				<section class="mt-8" aria-labelledby="ulasan">
-					<div class="flex items-center justify-between gap-2">
-						<h2 id="ulasan" class="text-2xl font-semibold">Kata mereka</h2>
-						<span class="inline-flex items-center gap-1 text-sm font-bold text-accent">
-							<Star class="size-4 fill-current" aria-hidden="true" />
-							{(
-								reviews.reduce((sum, r) => sum + r.rating, 0) / reviews.length
-							).toFixed(1)}
-						</span>
-					</div>
-					<div class="mt-3 grid gap-3">
-						{#each reviews.slice(0, 3) as rev (rev.id)}
-							<article class="rounded-2xl bg-card p-4 shadow-[0_2px_0_0_var(--color-border)]">
+		{#if reviewsRes.data && reviewsRes.data.length > 0}
+			{@const reviews = reviewsRes.data}
+			{@const shown = reviews.filter((r) => r.comment).slice(0, 3)}
+			<section class="mt-8" aria-labelledby="testimoni">
+				<div class="flex items-end justify-between gap-3">
+					<h2 id="testimoni" class="text-2xl font-semibold">Kata pelanggan</h2>
+					<p class="flex items-center gap-1 font-display text-lg font-bold tabular-nums">
+						<Star class="size-5 fill-accent text-accent" aria-hidden="true" />
+						{(reviews.reduce((sum, r) => sum + r.rating, 0) / reviews.length).toFixed(1)}
+						<span class="text-sm font-semibold text-muted-foreground">({reviews.length})</span>
+					</p>
+				</div>
+				{#if shown.length > 0}
+					<ul class="mt-3 grid gap-3">
+						{#each shown as rev (rev.id)}
+							<li class="rounded-2xl bg-card p-4 shadow-[0_2px_0_0_var(--color-border)]">
 								<div class="flex items-center justify-between gap-2">
 									<p class="font-display text-base font-semibold">{rev.customer_name}</p>
-									<div class="flex items-center gap-0.5 text-accent" aria-label="{rev.rating} bintang">
-										{#each Array(rev.rating) as _, idx (idx)}
-											<Star class="size-3.5 fill-current" aria-hidden="true" />
+									<span
+										class="inline-flex items-center gap-0.5"
+										role="img"
+										aria-label="{rev.rating} dari 5 bintang"
+									>
+										{#each [1, 2, 3, 4, 5] as n (n)}
+											<Star
+												class="size-4 {n <= rev.rating
+													? 'fill-accent text-accent'
+													: 'text-border'}"
+												aria-hidden="true"
+											/>
 										{/each}
-									</div>
+									</span>
 								</div>
-								{#if rev.comment}
-									<p class="mt-1.5 text-sm text-muted-foreground">“{rev.comment}”</p>
+								<p class="mt-1 text-foreground/90">“{rev.comment}”</p>
+								{#if rev.reply}
+									<p class="mt-2 rounded-xl bg-accent-soft px-3 py-2 text-sm">
+										<span class="font-bold text-accent">Balasan kedai: </span>
+										{rev.reply}
+									</p>
 								{/if}
-							</article>
+							</li>
 						{/each}
-					</div>
-				</section>
-			{/if}
-		{/await}
+					</ul>
+				{/if}
+			</section>
+		{/if}
 
-		{#await data.config then cfg}
+		{#if configRes.data}
+			{@const cfg = configRes.data}
 			<section
 				class="mt-8 rounded-2xl bg-card p-5 shadow-[0_2px_0_0_var(--color-border)]"
 				aria-labelledby="jam"
@@ -228,18 +250,12 @@
 					</p>
 				</div>
 				{#if cfg.wa_number}
-					<a
-						href="https://wa.me/{cfg.wa_number.replace(/\D/g, '')}"
-						target="_blank"
-						rel="noopener noreferrer"
-						class="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border-2 border-done/30 bg-done-soft px-4 text-sm font-bold text-done transition-colors hover:bg-done/15"
-					>
-						<MessageCircle class="size-4" aria-hidden="true" />
+					<WhatsAppLink href="https://wa.me/{cfg.wa_number.replace(/\D/g, '')}">
 						Chat via WhatsApp
-					</a>
+					</WhatsAppLink>
 				{/if}
 			</section>
-		{/await}
+		{/if}
 
 		<a
 			href="/owner/login"
@@ -255,7 +271,7 @@
 	>
 		<a
 			href="/menu"
-			class="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl bg-primary px-6 font-display text-lg font-semibold text-on-primary shadow-[0_4px_0_0_var(--color-primary-strong)] transition-all duration-150 hover:bg-primary-strong active:translate-y-0.5"
+			class="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-primary px-5 font-display text-lg font-semibold text-on-primary shadow-[0_4px_0_0_var(--color-primary-strong)] transition-[transform,box-shadow,background-color] duration-150 hover:bg-primary-strong active:translate-y-[3px] active:shadow-[0_1px_0_0_var(--color-primary-strong)]"
 		>
 			Pesan Sekarang
 			<ArrowRight class="size-5" strokeWidth={2.5} aria-hidden="true" />

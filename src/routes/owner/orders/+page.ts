@@ -3,7 +3,8 @@ import { apiFetch } from '$lib/api';
 import type { AdminOrder, FloorPlan } from '$lib/types';
 import type { PageLoad } from './$types';
 
-export const load: PageLoad = async ({ fetch }) => {
+export const load: PageLoad = async ({ fetch, depends }) => {
+	depends('app:orders');
 	if (!browser) {
 		return {
 			orders: Promise.resolve({ items: [] as AdminOrder[], total: 0 }),

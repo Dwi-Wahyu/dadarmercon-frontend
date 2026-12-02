@@ -70,7 +70,7 @@
 								: `${res.billing.period_start} s/d ${res.billing.period_end}`}
 						</h1>
 						{#if res.billing.is_trial_waived}
-							<span class="rounded-full bg-amber-100 px-3 py-1 text-xs font-extrabold text-amber-800">
+							<span class="inline-flex shrink-0 items-center whitespace-nowrap rounded-full bg-amber-100 px-3 py-1 text-xs font-extrabold text-amber-800">
 								Gratis Masa Uji Coba (Simulasi {rupiah(res.billing.simulated_fee_cents)})
 							</span>
 						{/if}
@@ -114,9 +114,9 @@
 									<td class="p-3 text-xs text-muted-foreground">{dateTimeOf(l.created_at)}</td>
 									<td class="p-3 font-bold">{l.customer_name}</td>
 									<td class="p-3 text-right font-bold tabular-nums">{l.total_qty}</td>
-									<td class="p-3 text-xs">
+									<td class="p-3 text-xs whitespace-nowrap">
 										{#if l.is_free}
-											<span class="rounded-full bg-done-soft px-2 py-0.5 font-extrabold text-done">
+											<span class="inline-flex shrink-0 items-center whitespace-nowrap rounded-full bg-done-soft px-2 py-0.5 font-extrabold text-done">
 												{freeThreshold != null ? `Gratis (>${freeThreshold})` : 'Gratis'}
 											</span>
 										{:else}

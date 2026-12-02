@@ -3,7 +3,8 @@ import { apiFetch } from '$lib/api';
 import type { AdminAnalytics, AdminConfig, MenuResponse } from '$lib/types';
 import type { PageLoad } from './$types';
 
-export const load: PageLoad = async ({ fetch, url }) => {
+export const load: PageLoad = async ({ fetch, url, depends }) => {
+	depends('app:analytics');
 	const period = url.searchParams.get('period') || 'today';
 	if (!browser) {
 		return {

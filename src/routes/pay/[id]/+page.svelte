@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { goto, invalidateAll } from '$app/navigation';
+	import { goto, invalidate } from '$app/navigation';
 	import { page } from '$app/state';
 	import {
 		AlertTriangle,
@@ -10,12 +10,12 @@
 		Copy,
 		ImagePlus,
 		Loader2,
-		MessageCircle,
 		QrCode,
 		RefreshCw,
 		TimerOff
 	} from 'lucide-svelte';
 	import Skeleton from '$lib/components/Skeleton.svelte';
+	import WhatsAppLink from '$lib/components/WhatsAppLink.svelte';
 	import { apiFetch, ApiError, uploadFileToPresignedUrl } from '$lib/api';
 	import { countdownLabel, queueLabel, rupiah, waHref } from '$lib/format';
 	import { prepareUploadImage, UPLOAD_RULES, validateUploadFile } from '$lib/image';
@@ -41,7 +41,7 @@
 		}, 1000);
 		const unsub = wsClient.subscribe(async (msg) => {
 			if (msg.event === 'store.config_updated') {
-				invalidateAll();
+				invalidate('app:config');
 				return;
 			}
 			if (orderId && msg.payload?.order_id === orderId) {
@@ -50,11 +50,11 @@
 					await goto(`/order/${orderId}`);
 					return;
 				}
-				invalidateAll();
+				invalidate(`app:order-${orderId}`);
 			}
 		});
 		const unsubReconnect = wsClient.onReconnect(() => {
-			invalidateAll();
+			if (orderId) invalidate(`app:order-${orderId}`);
 		});
 		return () => {
 			clearInterval(t);
@@ -75,7 +75,7 @@
 			) {
 				expiredSyncedFor = ord.id;
 				apiFetch(`/api/orders/${ord.id}/expire`, { method: 'POST' })
-					.then(() => invalidateAll())
+					.then(() => invalidate(`app:order-${ord.id}`))
 					.catch(() => {});
 			}
 		});
@@ -382,15 +382,12 @@
 
 					{#await data.config then cfg}
 						{#if cfg.wa_number}
-							<a
+							<WhatsAppLink
 								href={waHref(cfg.wa_number, `Halo ${cfg.store_name}, saya butuh bantuan pembayaran untuk pesanan ${order.ref}.`)}
-								target="_blank"
-								rel="noreferrer"
-								class="inline-flex min-h-11 items-center justify-center gap-2 rounded-2xl bg-done px-4 text-sm font-bold text-white hover:bg-[#166534]"
+								class="w-full"
 							>
-								<MessageCircle class="size-4" />
-								<span>Butuh Bantuan? Chat Kasir</span>
-							</a>
+								Kendala bayar? Chat Kasir
+							</WhatsAppLink>
 						{/if}
 					{/await}
 				</div>

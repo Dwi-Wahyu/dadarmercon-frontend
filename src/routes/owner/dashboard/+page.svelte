@@ -1,15 +1,24 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { goto, invalidateAll } from '$app/navigation';
-	import { AlertCircle, ArrowRight, PackageCheck, TrendingDown, TrendingUp } from 'lucide-svelte';
+	import { goto, invalidate } from '$app/navigation';
+	import { AlertCircle, ArrowRight, Loader2, PackageCheck, TrendingDown, TrendingUp } from 'lucide-svelte';
 	import OpenStoreStockModal from '$lib/components/OpenStoreStockModal.svelte';
 	import Skeleton from '$lib/components/Skeleton.svelte';
+	import { createAsyncResource } from '$lib/async.svelte';
 	import { apiFetch } from '$lib/api';
 	import { getStoreOpenStatus, rupiah, timeOf } from '$lib/format';
+	import { toast } from '$lib/toast.svelte';
 	import { wsClient } from '$lib/ws';
 	import type { AnalyticsBucket } from '$lib/types';
 
 	let { data } = $props();
+
+	const analyticsRes = createAsyncResource(
+		() => data.analytics,
+		() => data.period
+	);
+	const adminCfgRes = createAsyncResource(() => data.adminConfig);
+	const menuRes = createAsyncResource(() => data.menu);
 
 	let showRevenue = $state(true);
 	let showProfit = $state(true);
@@ -17,7 +26,6 @@
 	let chartWrapWidth = $state(640);
 	let openModal = $state(false);
 	let togglingStore = $state(false);
-	let toast = $state('');
 
 	const PERIODS = [
 		{ id: 'today', label: 'Hari Ini', compareLabel: '' },
@@ -27,18 +35,17 @@
 
 	onMount(() => {
 		const unsub = wsClient.subscribe((msg) => {
-			if (['order.created', 'order.status_changed', 'payment.verified', 'store.config_updated'].includes(msg.event)) {
-				invalidateAll();
+			if (['order.created', 'order.status_changed', 'payment.verified'].includes(msg.event)) {
+				invalidate('app:analytics');
+			} else if (msg.event === 'store.config_updated') {
+				invalidate('app:admin-config');
 			}
 		});
 		return () => unsub();
 	});
 
 	function showToast(msg: string) {
-		toast = msg;
-		setTimeout(() => {
-			if (toast === msg) toast = '';
-		}, 3000);
+		toast.success(msg);
 	}
 
 	function deltaPct(cur: number, prev: number | null): number | null {
@@ -63,7 +70,7 @@
 				auth: true,
 				body: JSON.stringify({ open_mode: mode })
 			});
-			await invalidateAll();
+			await invalidate('app:admin-config');
 		} finally {
 			togglingStore = false;
 		}
@@ -114,70 +121,82 @@
 	}
 </script>
 
-<main class="flex-1 p-4 lg:p-6">
-	<div class="mx-auto flex max-w-7xl flex-col gap-5">
+<main class="flex-1 bg-background px-4 py-4 md:min-h-0 md:overflow-y-auto lg:px-6">
+	<div class="@container mx-auto flex w-full max-w-7xl flex-col gap-3 @3xl:gap-4">
 		<div class="flex flex-wrap items-center justify-between gap-3">
-			<div class="flex flex-wrap items-center gap-2.5">
-				{#await data.adminConfig then cfg}
-					{#if cfg}
-						{@const storeStatus = getStoreOpenStatus(cfg.business_hours, cfg.open_mode, cfg.closed_note)}
-						<div class="inline-flex h-10 items-center gap-3 rounded-xl border border-border bg-card pr-2 pl-3">
-							<span class="size-2.5 shrink-0 rounded-full {storeStatus.open ? 'bg-done' : 'bg-primary'}"></span>
-							<span class="font-display text-sm font-bold">
-								{storeStatus.open ? 'Kedai Buka' : 'Kedai Tutup'}
-							</span>
-							<button
-								type="button"
-								role="switch"
-								disabled={togglingStore}
-								aria-checked={storeStatus.open}
-								aria-label="Ubah status kedai"
-								onclick={() => {
-									if (storeStatus.open) {
-										setStoreMode('closed').then(() => showToast('Kedai ditutup sementara.'));
-									} else {
-										openModal = true;
-									}
-								}}
-								class="grid h-9 place-items-center px-1"
-							>
+			<div class="flex flex-wrap items-center gap-2">
+				{#if adminCfgRes.data}
+					{@const cfg = adminCfgRes.data}
+					{@const storeStatus = getStoreOpenStatus(cfg.business_hours, cfg.open_mode, cfg.closed_note)}
+					<div class="inline-flex h-10 items-center gap-3 rounded-lg border border-border bg-card pr-2 pl-3">
+						<span class="size-2.5 shrink-0 rounded-full {storeStatus.open ? 'bg-done' : 'bg-primary'}"></span>
+						<span class="font-display text-sm font-bold">
+							{storeStatus.open ? 'Kedai Buka' : 'Kedai Tutup'}
+						</span>
+						<button
+							type="button"
+							role="switch"
+							disabled={togglingStore}
+							aria-checked={storeStatus.open}
+							aria-label="Ubah status kedai"
+							onclick={() => {
+								if (storeStatus.open) {
+									setStoreMode('closed').then(() => showToast('Kedai ditutup sementara.'));
+								} else {
+									openModal = true;
+								}
+							}}
+							class="grid h-11 place-items-center px-1"
+						>
+							{#if togglingStore}
+								<Loader2 class="size-4 animate-spin text-muted-foreground" aria-hidden="true" />
+							{:else}
 								<span
-									class="relative inline-flex h-6 w-11 items-center rounded-full p-0.5 transition-colors {storeStatus.open
+									class="relative inline-flex h-6 w-11 items-center rounded-full p-0.5 transition-colors duration-150 {storeStatus.open
 										? 'bg-done'
 										: 'bg-muted-foreground/45'}"
 								>
 									<span
-										class="size-5 rounded-full bg-white shadow transition-transform {storeStatus.open
+										class="size-5 rounded-full bg-white shadow transition-transform duration-150 {storeStatus.open
 											? 'translate-x-5'
 											: 'translate-x-0'}"
 									></span>
 								</span>
-							</button>
-						</div>
-					{/if}
-				{/await}
+							{/if}
+						</button>
+					</div>
+				{/if}
 
 				<a
 					href="/owner/products?tab=stock"
-					class="inline-flex h-10 items-center gap-2 rounded-xl border border-border bg-card px-3 font-display text-sm font-bold text-foreground hover:border-primary/40 hover:bg-primary/10"
+					class="inline-flex h-10 items-center gap-2 rounded-lg border border-border bg-card px-3 font-display text-sm font-bold text-foreground transition-colors hover:border-primary/40 hover:bg-primary/10"
 				>
-					<PackageCheck class="size-4 text-primary" />
+					<PackageCheck class="size-4 text-primary" aria-hidden="true" />
 					Update Stok
 				</a>
 			</div>
 
-			<div class="inline-flex rounded-xl border border-border bg-card p-1">
+			<div
+				role="group"
+				aria-label="Filter periode laporan"
+				class="inline-flex shrink-0 gap-0.5 rounded-lg border border-border bg-card p-0.5"
+			>
 				{#each PERIODS as p}
+					{@const active = data.period === p.id || (data.period === '30d' && p.id === 'month')}
 					<button
 						type="button"
+						aria-pressed={active}
 						onclick={() => {
 							activeBucketIdx = null;
-							goto(`/owner/dashboard?period=${p.id}`);
+							goto(`/owner/dashboard?period=${p.id}`, {
+								keepFocus: true,
+								noScroll: true,
+								replaceState: true
+							});
 						}}
-						class="rounded-lg px-3.5 py-1.5 text-xs font-extrabold transition-colors {data.period === p.id ||
-						(data.period === '30d' && p.id === 'month')
-							? 'bg-primary text-on-primary'
-							: 'text-muted-foreground hover:text-foreground'}"
+						class="min-h-11 rounded-md px-3 font-display text-sm font-semibold whitespace-nowrap transition-colors duration-150 sm:px-4 {active
+							? 'bg-primary/10 text-primary'
+							: 'text-foreground hover:bg-background'}"
 					>
 						{p.label}
 					</button>
@@ -185,15 +204,16 @@
 			</div>
 		</div>
 
-		{#if toast}
-			<div class="rounded-xl bg-foreground px-4 py-2.5 text-sm font-bold text-white">{toast}</div>
-		{/if}
-
-		{#await data.analytics}
-			<Skeleton variant="kpi" count={4} />
-			<Skeleton variant="card" count={2} />
-		{:then stats}
-			{#if stats}
+		{#if analyticsRes.loading}
+			<Skeleton variant="dashboard" />
+		{:else if analyticsRes.error}
+			<div class="rounded-lg border border-primary/30 bg-card p-4 text-sm text-primary-strong">
+				Gagal memuat analytics: {analyticsRes.error instanceof Error
+					? analyticsRes.error.message
+					: 'Terjadi kesalahan'}
+			</div>
+		{:else if analyticsRes.data}
+			{@const stats = analyticsRes.data}
 				{@const periodMeta = PERIODS.find((p) => p.id === data.period) ?? PERIODS[0]}
 				{@const revDelta = deltaPct(stats.revenue_cents, stats.prev_revenue_cents)}
 				{@const profDelta = deltaPct(stats.profit_cents, stats.prev_profit_cents)}
@@ -442,20 +462,15 @@
 						</div>
 					{/if}
 				</section>
-			{/if}
-		{:catch err}
-			<div class="rounded-2xl border border-primary/30 bg-card p-4 text-sm text-primary-strong">
-				Gagal memuat analytics: {err instanceof Error ? err.message : 'Terjadi kesalahan'}
-			</div>
-		{/await}
+		{/if}
 	</div>
 </main>
 
-{#await data.menu then mData}
+{#if menuRes.data}
 	<OpenStoreStockModal
 		open={openModal}
-		menus={mData?.items ?? []}
-		addons={mData?.addons ?? []}
+		menus={menuRes.data.items}
+		addons={menuRes.data.addons}
 		busy={togglingStore}
 		onClose={() => (openModal = false)}
 		onUseCurrentStock={async () => {
@@ -469,4 +484,4 @@
 			await goto('/owner/products?tab=stock&edit=1');
 		}}
 	/>
-{/await}
+{/if}

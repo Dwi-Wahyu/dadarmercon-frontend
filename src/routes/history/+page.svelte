@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { goto, invalidateAll } from '$app/navigation';
+	import { goto, invalidate } from '$app/navigation';
 	import { ArrowLeft, ChevronRight, History, Loader2, RotateCcw, Search, Trash2, UserRound } from 'lucide-svelte';
 	import Skeleton from '$lib/components/Skeleton.svelte';
 	import StatusPill from '$lib/components/StatusPill.svelte';
@@ -33,10 +33,10 @@
 				msg.event === 'order.cancelled' ||
 				msg.event === 'dispute.updated'
 			) {
-				invalidateAll();
+				invalidate('app:history');
 			}
 		});
-		const unsubReconnect = wsClient.onReconnect(() => invalidateAll());
+		const unsubReconnect = wsClient.onReconnect(() => invalidate('app:history'));
 		return () => {
 			unsub();
 			unsubReconnect();
@@ -82,7 +82,7 @@
 	async function handleResetGuest() {
 		clearGuestSession();
 		confirmReset = false;
-		await invalidateAll();
+		await invalidate('app:history');
 	}
 </script>
 
@@ -206,7 +206,7 @@
 								<div class="min-w-0 flex-1">
 									<div class="flex items-center justify-between gap-2">
 										<div class="flex items-center gap-2">
-											<span class="rounded-lg bg-primary/10 px-2.5 py-0.5 font-display text-sm font-bold text-primary">
+											<span class="inline-flex shrink-0 items-center whitespace-nowrap rounded-lg bg-primary/10 px-2.5 py-0.5 font-display text-sm font-bold text-primary">
 												#{queueLabel(ord.queue_number)}
 											</span>
 											<span class="font-mono text-xs font-bold text-muted-foreground">{ord.ref}</span>
@@ -262,7 +262,7 @@
 								<div class="min-w-0 flex-1">
 									<div class="flex items-center justify-between gap-2">
 										<div class="flex items-center gap-2">
-											<span class="rounded-lg bg-primary/10 px-2.5 py-0.5 font-display text-sm font-bold text-primary">
+											<span class="inline-flex shrink-0 items-center whitespace-nowrap rounded-lg bg-primary/10 px-2.5 py-0.5 font-display text-sm font-bold text-primary">
 												#{queueLabel(ord.queue_number)}
 											</span>
 											<span class="font-mono text-xs font-bold text-muted-foreground">{ord.ref}</span>

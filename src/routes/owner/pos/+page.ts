@@ -3,7 +3,8 @@ import { apiFetch } from '$lib/api';
 import type { AdminMenuResponse, Category, FloorPlan } from '$lib/types';
 import type { PageLoad } from './$types';
 
-export const load: PageLoad = async ({ fetch }) => {
+export const load: PageLoad = async ({ fetch, depends }) => {
+	depends('app:pos-menu');
 	if (!browser) {
 		return {
 			menu: Promise.resolve({ items: [], addons: [] } as AdminMenuResponse),

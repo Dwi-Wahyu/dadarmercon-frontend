@@ -180,7 +180,7 @@
 									<td class="p-3 font-bold whitespace-nowrap">
 										{b.period_start === b.period_end ? b.period_start : `${b.period_start} s/d ${b.period_end}`}
 										{#if b.is_trial_waived}
-											<span class="ml-1.5 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-extrabold text-amber-800">
+											<span class="ml-1.5 inline-flex shrink-0 items-center whitespace-nowrap rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-extrabold text-amber-800">
 												Uji Coba Gratis
 											</span>
 										{/if}
@@ -198,9 +198,9 @@
 											</span>
 										{/if}
 									</td>
-									<td class="p-3">
+									<td class="p-3 whitespace-nowrap">
 										<span
-											class="rounded-full px-2.5 py-0.5 text-[11px] font-extrabold uppercase {b.status ===
+											class="inline-flex shrink-0 items-center whitespace-nowrap rounded-full px-2.5 py-0.5 text-[11px] font-extrabold uppercase {b.status ===
 											'paid'
 												? 'bg-done-soft text-done'
 												: b.status === 'overdue'

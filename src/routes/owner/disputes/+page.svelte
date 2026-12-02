@@ -1,15 +1,19 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { invalidateAll } from '$app/navigation';
-	import { CheckCircle2, Eye, ImageOff, Send, X } from 'lucide-svelte';
+	import { invalidate } from '$app/navigation';
+	import { CheckCircle2, Eye, ImageOff, Loader2, Send, X } from 'lucide-svelte';
 	import Skeleton from '$lib/components/Skeleton.svelte';
+	import { createAsyncResource } from '$lib/async.svelte';
 	import { apiFetch, ApiError } from '$lib/api';
 	import { dateTimeOf, queueLabel, rupiah } from '$lib/format';
+	import { toast as globalToast } from '$lib/toast.svelte';
 	import { authSession } from '$lib/stores';
 	import { wsClient } from '$lib/ws';
 	import type { AdminDispute, DisputeStatus } from '$lib/types';
 
 	let { data } = $props();
+
+	const disputesRes = createAsyncResource(() => data.disputes);
 
 	const REFUND_AUTO_CONFIRM_MS = 15 * 60 * 1000;
 
@@ -37,17 +41,15 @@
 	onMount(() => {
 		const unsub = wsClient.subscribe((msg) => {
 			if (msg.event === 'dispute.updated') {
-				invalidateAll();
+				invalidate('app:disputes');
 			}
 		});
 		return () => unsub();
 	});
 
-	function showToast(msg: string) {
-		toast = msg;
-		setTimeout(() => {
-			if (toast === msg) toast = '';
-		}, 3200);
+	function showToast(msg: string, isError = false) {
+		if (isError) globalToast.error(msg);
+		else globalToast.success(msg);
 	}
 
 	function inTab(d: AdminDispute, t: Tab): boolean {
@@ -73,7 +75,7 @@
 				})
 			});
 			selected = null;
-			await invalidateAll();
+			await Promise.all([invalidate('app:disputes'), invalidate('app:owner-badges')]);
 			showToast(
 				status === 'approved'
 					? 'Refund disetujui. Kirim dana lalu konfirmasi di tab Kirim Dana.'
@@ -95,7 +97,7 @@
 			});
 			selected = null;
 			confirmSend = false;
-			await invalidateAll();
+			await Promise.all([invalidate('app:disputes'), invalidate('app:owner-badges')]);
 			showToast('Dana ditandai terkirim. Menunggu konfirmasi pelanggan (otomatis 15 menit).');
 		} catch (err) {
 			showToast(err instanceof ApiError ? err.message : 'Gagal menandai pengiriman dana.');
@@ -114,14 +116,17 @@
 			</p>
 		</div>
 
-		{#if toast}
-			<div class="rounded-xl bg-foreground px-4 py-2.5 text-sm font-bold text-white">{toast}</div>
-		{/if}
-
-		{#await data.disputes}
+		{#if disputesRes.loading}
 			<Skeleton variant="kpi" count={4} />
 			<Skeleton variant="table" count={4} />
-		{:then res}
+		{:else if disputesRes.error}
+			<div class="rounded-2xl border border-primary/30 bg-card p-4 text-sm text-primary-strong">
+				Gagal memuat sengketa: {disputesRes.error instanceof Error
+					? disputesRes.error.message
+					: 'Terjadi kesalahan'}
+			</div>
+		{:else if disputesRes.data}
+			{@const res = disputesRes.data}
 			{@const active = res.items.filter((d) => ['open', 'reviewing', 'approved'].includes(d.status))}
 			{@const complains = active.filter((d) => d.type === 'complain').length}
 			{@const refunds = active.filter((d) => d.type === 'refund').length}
@@ -203,10 +208,10 @@
 						<article class="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border bg-card p-4 shadow-sm">
 							<div class="min-w-0 flex-1">
 								<div class="flex flex-wrap items-center gap-2">
-									<span class="rounded-md bg-foreground px-2 py-0.5 text-xs font-extrabold uppercase text-white">
+									<span class="inline-flex shrink-0 items-center whitespace-nowrap rounded-md bg-foreground px-2 py-0.5 text-xs font-extrabold uppercase text-white">
 										{d.type === 'refund' ? 'Refund' : 'Komplain'}
 									</span>
-									<span class="rounded-full px-2.5 py-0.5 text-xs font-bold {st.cls}">
+									<span class="inline-flex shrink-0 items-center whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-bold {st.cls}">
 										{st.label}
 									</span>
 									<span class="font-bold">
@@ -244,11 +249,7 @@
 					{/each}
 				</div>
 			{/if}
-		{:catch err}
-			<div class="rounded-2xl border border-primary/30 bg-card p-4 text-sm text-primary-strong">
-				Gagal memuat sengketa: {err instanceof Error ? err.message : 'Terjadi kesalahan'}
-			</div>
-		{/await}
+		{/if}
 	</div>
 </main>
 

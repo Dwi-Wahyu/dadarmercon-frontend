@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { invalidateAll } from '$app/navigation';
+	import { invalidate } from '$app/navigation';
 	import {
 		Bell,
 		BellRing,
@@ -8,6 +8,7 @@
 		ChefHat,
 		Clock3,
 		Eye,
+		Loader2,
 		MapPin,
 		Plus,
 		X,
@@ -17,17 +18,20 @@
 	} from 'lucide-svelte';
 	import FloorPlanSvg from '$lib/components/FloorPlan.svelte';
 	import Skeleton from '$lib/components/Skeleton.svelte';
+	import { createAsyncResource } from '$lib/async.svelte';
 	import { apiFetch, ApiError } from '$lib/api';
 	import { countdownLabel, queueLabel, rupiah, tableLabel, timeOf } from '$lib/format';
 	import { getCurrentPushSubscription, isPushSupported, subscribeWebPush } from '$lib/push';
+	import { toast } from '$lib/toast.svelte';
 	import { wsClient } from '$lib/ws';
 	import type { AdminOrder, PaymentStatus } from '$lib/types';
 
 	let { data } = $props();
 
+	const ordersRes = createAsyncResource(() => data.orders);
+
 	let nowMs = $state(Date.now());
-	let busyId = $state<string | null>(null);
-	let toast = $state('');
+	let busyKey = $state<string | null>(null);
 
 	// Proof preview modal
 	let proofOrder = $state<AdminOrder | null>(null);
@@ -60,11 +64,9 @@
 		'Bukan bukti transaksi yang valid'
 	];
 
-	function showToast(msg: string) {
-		toast = msg;
-		setTimeout(() => {
-			if (toast === msg) toast = '';
-		}, 3000);
+	function showToast(msg: string, isError = false) {
+		if (isError) toast.error(msg);
+		else toast.success(msg);
 	}
 
 	onMount(() => {
@@ -81,7 +83,7 @@
 					'dispute.updated'
 				].includes(msg.event)
 			) {
-				invalidateAll();
+				invalidate('app:orders');
 			}
 		});
 
@@ -111,7 +113,7 @@
 		action: string,
 		extra: Record<string, unknown> = {}
 	) {
-		busyId = orderId;
+		busyKey = `${orderId}:${action}`;
 		try {
 			await apiFetch(`/api/admin/orders/${orderId}/status`, {
 				method: 'PATCH',
@@ -123,29 +125,29 @@
 			rejectMode = false;
 			rejectReason = '';
 			cancelReason = '';
-			await invalidateAll();
+			await Promise.all([invalidate('app:orders'), invalidate('app:owner-badges')]);
 			showToast('Status pesanan diperbarui.');
 		} catch (err) {
-			showToast(err instanceof ApiError ? err.message : 'Gagal memperbarui status.');
+			showToast(err instanceof ApiError ? err.message : 'Gagal memperbarui status.', true);
 		} finally {
-			busyId = null;
+			busyKey = null;
 		}
 	}
 
 	async function extendEta(orderId: string, extraMinutes: number) {
-		busyId = orderId;
+		busyKey = `${orderId}:eta:${extraMinutes}`;
 		try {
 			await apiFetch(`/api/admin/orders/${orderId}/eta`, {
 				method: 'PATCH',
 				auth: true,
 				body: JSON.stringify({ extra_minutes: extraMinutes })
 			});
-			await invalidateAll();
+			await invalidate('app:orders');
 			showToast(`ETA ditambah +${extraMinutes} menit.`);
 		} catch (err) {
-			showToast(err instanceof ApiError ? err.message : 'Gagal menambah ETA.');
+			showToast(err instanceof ApiError ? err.message : 'Gagal menambah ETA.', true);
 		} finally {
-			busyId = null;
+			busyKey = null;
 		}
 	}
 
@@ -194,19 +196,16 @@
 			</div>
 		</div>
 
-		{#if toast}
-			<div class="rounded-xl bg-foreground px-4 py-2.5 text-sm font-bold text-white shadow">
-				{toast}
+		{#if ordersRes.loading}
+			<Skeleton variant="orders" />
+		{:else if ordersRes.error}
+			<div class="rounded-lg border border-primary/30 bg-card p-4 text-sm text-primary-strong">
+				Gagal memuat pesanan: {ordersRes.error instanceof Error
+					? ordersRes.error.message
+					: 'Terjadi kesalahan'}
 			</div>
-		{/if}
-
-		{#await data.orders}
-			<div class="grid gap-4 md:grid-cols-3">
-				<Skeleton variant="card" count={2} />
-				<Skeleton variant="card" count={2} />
-				<Skeleton variant="card" count={1} />
-			</div>
-		{:then res}
+		{:else if ordersRes.data}
+			{@const res = ordersRes.data}
 			{@const waitingOrders = res.items.filter((o) => o.status === 'waiting')}
 			{@const cookingOrders = res.items.filter((o) => o.status === 'cooking')}
 			{@const cancelledOrders = res.items.filter((o) => o.status === 'cancelled')}
@@ -231,17 +230,17 @@
 							{@const sla = slaInfo(ord.created_at)}
 							<article class="flex flex-col gap-2.5 rounded-2xl border border-border bg-card p-3.5 shadow-sm">
 								<div class="flex items-center justify-between gap-2">
-									<div class="flex items-center gap-2">
-										<span class="rounded-lg bg-primary/10 px-2 py-0.5 font-display text-sm font-bold text-primary">
+									<div class="flex min-w-0 items-center gap-2">
+										<span class="inline-flex shrink-0 items-center whitespace-nowrap rounded-lg bg-primary/10 px-2 py-0.5 font-display text-sm font-bold text-primary">
 											#{queueLabel(ord.queue_number)}
 										</span>
-										<span class="font-bold">{ord.customer_name}</span>
+										<span class="truncate font-bold">{ord.customer_name}</span>
 									</div>
-									<div class="flex items-center gap-1.5">
-										<span class="rounded-full px-2 py-0.5 text-[11px] font-extrabold {sla.cls}">
+									<div class="flex shrink-0 items-center gap-1.5">
+										<span class="inline-flex shrink-0 items-center whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-extrabold {sla.cls}">
 											{sla.label}
 										</span>
-										<span class="rounded-full px-2 py-0.5 text-[11px] font-extrabold {pay.cls}">
+										<span class="inline-flex shrink-0 items-center whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-extrabold {pay.cls}">
 											{pay.label}
 										</span>
 									</div>
@@ -302,11 +301,15 @@
 										{:else if ord.payment_status === 'paid'}
 											<button
 												type="button"
-												disabled={busyId === ord.id}
+												disabled={busyKey?.startsWith(ord.id)}
 												onclick={() => runStatusAction(ord.id, 'start_cooking')}
-												class="inline-flex h-9 items-center gap-1 rounded-xl bg-cooking px-3 text-xs font-extrabold text-white"
+												class="inline-flex h-9 items-center gap-1 rounded-xl bg-cooking px-3 text-xs font-extrabold text-white disabled:opacity-60"
 											>
-												<ChefHat class="size-3.5" />
+												{#if busyKey === `${ord.id}:start_cooking`}
+													<Loader2 class="size-3.5 animate-spin" />
+												{:else}
+													<ChefHat class="size-3.5" />
+												{/if}
 												Mulai Masak
 											</button>
 										{/if}
@@ -342,14 +345,14 @@
 						{#each cookingOrders as ord}
 							<article class="flex flex-col gap-2.5 rounded-2xl border border-border bg-card p-3.5 shadow-sm">
 								<div class="flex items-center justify-between gap-2">
-									<div class="flex items-center gap-2">
-										<span class="rounded-lg bg-cooking-soft px-2 py-0.5 font-display text-sm font-bold text-cooking">
+									<div class="flex min-w-0 items-center gap-2">
+										<span class="inline-flex shrink-0 items-center whitespace-nowrap rounded-lg bg-cooking-soft px-2 py-0.5 font-display text-sm font-bold text-cooking">
 											#{queueLabel(ord.queue_number)}
 										</span>
-										<span class="font-bold">{ord.customer_name}</span>
+										<span class="truncate font-bold">{ord.customer_name}</span>
 									</div>
 									{#if ord.eta_at}
-										<span class="inline-flex items-center gap-1 rounded-full bg-cooking-soft px-2.5 py-0.5 text-[11px] font-extrabold text-cooking">
+										<span class="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-cooking-soft px-2.5 py-0.5 text-[11px] font-extrabold text-cooking">
 											<Clock3 class="size-3" />
 											{countdownLabel(ord.eta_at, nowMs)}
 										</span>
@@ -387,29 +390,43 @@
 									<div class="flex items-center gap-1">
 										<button
 											type="button"
-											disabled={busyId === ord.id}
+											disabled={busyKey?.startsWith(ord.id)}
 											onclick={() => extendEta(ord.id, 5)}
-											class="inline-flex h-8 items-center gap-0.5 rounded-lg border border-border px-2 text-xs font-bold hover:border-primary"
+											class="inline-flex h-8 items-center gap-0.5 rounded-lg border border-border px-2 text-xs font-bold hover:border-primary disabled:opacity-60"
 										>
-											<Plus class="size-3" />5m
+											{#if busyKey === `${ord.id}:eta:5`}
+												<Loader2 class="size-3 animate-spin" />
+											{:else}
+												<Plus class="size-3" />
+											{/if}
+											5m
 										</button>
 										<button
 											type="button"
-											disabled={busyId === ord.id}
+											disabled={busyKey?.startsWith(ord.id)}
 											onclick={() => extendEta(ord.id, 10)}
-											class="inline-flex h-8 items-center gap-0.5 rounded-lg border border-border px-2 text-xs font-bold hover:border-primary"
+											class="inline-flex h-8 items-center gap-0.5 rounded-lg border border-border px-2 text-xs font-bold hover:border-primary disabled:opacity-60"
 										>
-											<Plus class="size-3" />10m
+											{#if busyKey === `${ord.id}:eta:10`}
+												<Loader2 class="size-3 animate-spin" />
+											{:else}
+												<Plus class="size-3" />
+											{/if}
+											10m
 										</button>
 									</div>
 
 									<button
 										type="button"
-										disabled={busyId === ord.id}
+										disabled={busyKey?.startsWith(ord.id)}
 										onclick={() => runStatusAction(ord.id, 'mark_done')}
-										class="inline-flex h-9 items-center gap-1 rounded-xl bg-done px-3.5 text-xs font-extrabold text-white hover:bg-[#166534]"
+										class="inline-flex h-9 items-center gap-1 rounded-xl bg-done px-3.5 text-xs font-extrabold text-white hover:bg-[#166534] disabled:opacity-60"
 									>
-										<Check class="size-4" />
+										{#if busyKey === `${ord.id}:mark_done`}
+											<Loader2 class="size-4 animate-spin" />
+										{:else}
+											<Check class="size-4" />
+										{/if}
 										Selesai
 									</button>
 								</div>
@@ -447,11 +464,7 @@
 					{/if}
 				</section>
 			</div>
-		{:catch err}
-			<div class="rounded-2xl border border-primary/30 bg-card p-4 text-sm text-primary-strong">
-				Gagal memuat pesanan: {err instanceof Error ? err.message : 'Terjadi kesalahan'}
-			</div>
-		{/await}
+		{/if}
 	</div>
 </main>
 
@@ -540,10 +553,13 @@
 					</button>
 					<button
 						type="button"
-						disabled={busyId === proofOrder.id}
+						disabled={busyKey?.startsWith(proofOrder.id)}
 						onclick={() => runStatusAction(proofOrder!.id, 'verify_payment')}
-						class="min-h-11 flex-1 rounded-xl bg-done text-sm font-bold text-white hover:bg-[#166534]"
+						class="min-h-11 flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-done text-sm font-bold text-white hover:bg-[#166534] disabled:opacity-60"
 					>
+						{#if busyKey === `${proofOrder.id}:verify_payment`}
+							<Loader2 class="size-4 animate-spin" />
+						{/if}
 						Approve & Lunas
 					</button>
 				{:else}
@@ -556,13 +572,16 @@
 					</button>
 					<button
 						type="button"
-						disabled={busyId === proofOrder.id}
+						disabled={busyKey?.startsWith(proofOrder.id)}
 						onclick={() =>
 							runStatusAction(proofOrder!.id, 'reject_payment', {
 								reject_reason: rejectReason
 							})}
-						class="min-h-11 flex-1 rounded-xl bg-primary text-sm font-bold text-on-primary"
+						class="min-h-11 flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-primary text-sm font-bold text-on-primary disabled:opacity-60"
 					>
+						{#if busyKey === `${proofOrder.id}:reject_payment`}
+							<Loader2 class="size-4 animate-spin" />
+						{/if}
 						Konfirmasi Tolak
 					</button>
 				{/if}
@@ -595,11 +614,14 @@
 				</button>
 				<button
 					type="button"
-					disabled={busyId === cancelOrder.id}
+					disabled={busyKey?.startsWith(cancelOrder.id)}
 					onclick={() =>
 						runStatusAction(cancelOrder!.id, 'cancel', { cancel_reason: cancelReason })}
-					class="min-h-11 flex-1 rounded-xl bg-primary text-sm font-bold text-on-primary"
+					class="min-h-11 flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-primary text-sm font-bold text-on-primary disabled:opacity-60"
 				>
+					{#if busyKey === `${cancelOrder.id}:cancel`}
+						<Loader2 class="size-4 animate-spin" />
+					{/if}
 					Ya, Batalkan
 				</button>
 			</div>

@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { goto, invalidateAll } from '$app/navigation';
+	import { goto, invalidate } from '$app/navigation';
 	import { page } from '$app/state';
 	import {
 		AlertTriangle,
@@ -24,6 +24,7 @@
 	import ProgressSteps from '$lib/components/ProgressSteps.svelte';
 	import StatusPill from '$lib/components/StatusPill.svelte';
 	import Skeleton from '$lib/components/Skeleton.svelte';
+	import { createAsyncResource } from '$lib/async.svelte';
 	import { apiFetch, ApiError, uploadFileToPresignedUrl } from '$lib/api';
 	import { countdownLabel, dateTimeOf, queueLabel, rupiah, tableLabel, timeOf, waHref } from '$lib/format';
 	import { prepareUploadImage, UPLOAD_RULES, validateUploadFile } from '$lib/image';
@@ -34,6 +35,11 @@
 	import type { DisputeStatus, DisputeType, MenuRatingItem, MenuResponse, Order, OrderDispute } from '$lib/types';
 
 	let { data } = $props();
+
+	const orderRes = createAsyncResource(
+		() => data.order,
+		() => page.params.id ?? ''
+	);
 
 	const REFUND_AUTO_CONFIRM_MS = 15 * 60 * 1000;
 
@@ -88,8 +94,10 @@
 		}, 1000);
 
 		const unsub = wsClient.subscribe((msg) => {
-			if (msg.event === 'store.config_updated' || msg.payload?.order_id === orderId) {
-				invalidateAll();
+			if (msg.event === 'store.config_updated') {
+				invalidate('app:config');
+			} else if (msg.payload?.order_id === orderId) {
+				invalidate(`app:order-${orderId}`);
 			}
 		});
 
@@ -151,7 +159,7 @@
 					menu_ratings
 				})
 			});
-			await invalidateAll();
+			await invalidate(`app:order-${order.id}`);
 		} catch (err) {
 			reviewError = err instanceof ApiError ? err.message : 'Gagal mengirim ulasan.';
 		} finally {
@@ -254,7 +262,7 @@
 			showDisputeForm = false;
 			for (const f of disputeFiles) URL.revokeObjectURL(f.preview);
 			disputeFiles = [];
-			await invalidateAll();
+			await invalidate(`app:order-${order.id}`);
 		} catch (err) {
 			disputeError = err instanceof Error ? err.message : 'Gagal mengirim laporan.';
 		} finally {
@@ -268,7 +276,7 @@
 			await apiFetch(`/api/orders/${orderId}/disputes/${dispute.id}/confirm-received`, {
 				method: 'POST'
 			});
-			await invalidateAll();
+			await invalidate(`app:order-${orderId}`);
 		} finally {
 			confirmingId = null;
 		}
@@ -313,9 +321,17 @@
 	</header>
 
 	<main class="flex-1 px-4 py-5 pb-12">
-		{#await data.order}
+		{#if orderRes.loading}
 			<Skeleton variant="detail" />
-		{:then order}
+		{:else if orderRes.error}
+			<div class="rounded-2xl border border-primary/30 bg-card p-5 text-center">
+				<p class="font-bold text-primary-strong">
+					{orderRes.error instanceof Error ? orderRes.error.message : 'Pesanan tidak ditemukan'}
+				</p>
+				<a href="/" class="mt-3 inline-block text-sm font-bold text-primary underline">Kembali ke Beranda</a>
+			</div>
+		{:else if orderRes.data}
+			{@const order = orderRes.data}
 			<div class="flex flex-col gap-5">
 				<!-- Queue Hero -->
 				<section class="rounded-3xl border border-border bg-card p-5 text-center shadow-sm">
@@ -637,7 +653,7 @@
 										{d.type === 'refund' ? 'Pengajuan Refund' : 'Komplain'}
 									</h2>
 								</div>
-								<span class="shrink-0 rounded-full px-3 py-1 text-xs font-bold {st.tone}">
+								<span class="inline-flex shrink-0 items-center whitespace-nowrap rounded-full px-3 py-1 text-xs font-bold {st.tone}">
 									{st.label}
 								</span>
 							</div>
@@ -912,13 +928,6 @@
 					</button>
 				</div>
 			</div>
-		{:catch err}
-			<div class="rounded-2xl border border-primary/30 bg-card p-5 text-center">
-				<p class="font-bold text-primary-strong">
-					{err instanceof Error ? err.message : 'Pesanan tidak ditemukan'}
-				</p>
-				<a href="/" class="mt-3 inline-block text-sm font-bold text-primary underline">Kembali ke Beranda</a>
-			</div>
-		{/await}
+		{/if}
 	</main>
 </div>

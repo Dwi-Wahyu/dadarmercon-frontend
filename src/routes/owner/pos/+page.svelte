@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { invalidateAll } from '$app/navigation';
+	import { invalidate } from '$app/navigation';
 	import {
 		AlertCircle,
 		CheckCircle2,
@@ -16,6 +16,7 @@
 	} from 'lucide-svelte';
 	import Skeleton from '$lib/components/Skeleton.svelte';
 	import TablePicker from '$lib/components/TablePicker.svelte';
+	import { createAsyncResource } from '$lib/async.svelte';
 	import { apiFetch, ApiError } from '$lib/api';
 	import { dateTimeOf, queueLabel, rupiah, tableLabel } from '$lib/format';
 	import { computeStockHelper, lowStockLabel, validateLinesStock } from '$lib/stock';
@@ -23,6 +24,8 @@
 	import type { Addon, AdminMenuItem, Fulfillment, Order, PayMethod } from '$lib/types';
 
 	let { data } = $props();
+
+	const menuRes = createAsyncResource(() => data.menu);
 
 	interface PosLine {
 		key: string;
@@ -52,7 +55,7 @@
 	onMount(() => {
 		const unsub = wsClient.subscribe((msg) => {
 			if (msg.event === 'stock.updated') {
-				invalidateAll();
+				invalidate('app:pos-menu');
 			}
 		});
 		return () => unsub();
@@ -135,7 +138,7 @@
 			note = '';
 			tableId = '';
 			cashReceived = 0;
-			await invalidateAll();
+			await Promise.all([invalidate('app:pos-menu'), invalidate('app:owner-badges')]);
 		} catch (err) {
 			errorMsg = err instanceof ApiError ? err.message : 'Gagal membuat pesanan POS.';
 		} finally {
@@ -145,9 +148,16 @@
 </script>
 
 <main class="no-print flex-1 p-4 lg:p-6">
-	{#await data.menu}
+	{#if menuRes.loading}
 		<Skeleton variant="menu" count={6} />
-	{:then menu}
+	{:else if menuRes.error}
+		<div class="rounded-2xl border border-primary/30 bg-card p-4 text-sm text-primary-strong">
+			Gagal memuat menu POS: {menuRes.error instanceof Error
+				? menuRes.error.message
+				: 'Terjadi kesalahan'}
+		</div>
+	{:else if menuRes.data}
+		{@const menu = menuRes.data}
 		{@const stock = computeStockHelper(lines, menu.items, menu.addons)}
 		{@const stockCheck = validateLinesStock(lines, menu.items, menu.addons)}
 		{@const q = search.trim().toLowerCase()}
@@ -229,11 +239,11 @@
 									</div>
 								{/if}
 								{#if soldOut}
-									<span class="absolute bottom-1.5 left-1.5 rounded-md bg-foreground/85 px-2 py-0.5 text-[11px] font-bold text-white">
+									<span class="absolute bottom-1.5 left-1.5 inline-flex items-center whitespace-nowrap rounded-md bg-foreground/85 px-2 py-0.5 text-[11px] font-bold text-white">
 										Habis
 									</span>
 								{:else if low !== null}
-									<span class="absolute bottom-1.5 left-1.5 rounded-md bg-waiting-soft px-2 py-0.5 text-[11px] font-bold text-waiting">
+									<span class="absolute bottom-1.5 left-1.5 inline-flex items-center whitespace-nowrap rounded-md bg-waiting-soft px-2 py-0.5 text-[11px] font-bold text-waiting">
 										Sisa {low}
 									</span>
 								{/if}
@@ -513,11 +523,7 @@
 				</form>
 			</aside>
 		</div>
-	{:catch err}
-		<div class="rounded-2xl border border-primary/30 bg-card p-4 text-sm text-primary-strong">
-			Gagal memuat menu POS: {err instanceof Error ? err.message : 'Terjadi kesalahan'}
-		</div>
-	{/await}
+	{/if}
 </main>
 
 <!-- Thermal Receipt Modal (Printable) -->

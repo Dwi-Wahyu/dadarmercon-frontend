@@ -13,7 +13,8 @@ export interface AdminReviewsResponse {
 	distribution: Record<string, number>;
 }
 
-export const load: PageLoad = async ({ fetch, url }) => {
+export const load: PageLoad = async ({ fetch, url, depends }) => {
+	depends('app:reviews');
 	const rating = url.searchParams.get('rating') || '';
 	const status = url.searchParams.get('status') || '';
 	const params = new URLSearchParams();

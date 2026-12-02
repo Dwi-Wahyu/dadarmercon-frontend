@@ -1,17 +1,23 @@
 <script lang="ts">
-	import { goto, invalidateAll } from '$app/navigation';
-	import { CheckCircle2, EyeOff, MessageSquareReply, Pin, Star } from 'lucide-svelte';
+	import { goto, invalidate } from '$app/navigation';
+	import { CheckCircle2, EyeOff, Loader2, MessageSquareReply, Pin, Star } from 'lucide-svelte';
 	import Skeleton from '$lib/components/Skeleton.svelte';
+	import { createAsyncResource } from '$lib/async.svelte';
 	import { apiFetch, ApiError } from '$lib/api';
 	import { dateTimeOf, queueLabel } from '$lib/format';
+	import { toast as globalToast } from '$lib/toast.svelte';
 	import type { AdminReview, ReviewStatus } from '$lib/types';
 
 	let { data } = $props();
 
+	const reviewsRes = createAsyncResource(
+		() => data.reviews,
+		() => `${data.status}|${data.rating}`
+	);
+
 	let replyingId = $state<string | null>(null);
 	let replyText = $state('');
 	let busyId = $state<string | null>(null);
-	let toast = $state('');
 
 	const STATUS_META: Record<ReviewStatus, { label: string; cls: string }> = {
 		pending: { label: 'Menunggu', cls: 'bg-waiting-soft text-waiting' },
@@ -19,11 +25,9 @@
 		hidden: { label: 'Disembunyikan', cls: 'bg-muted text-muted-foreground' }
 	};
 
-	function showToast(msg: string) {
-		toast = msg;
-		setTimeout(() => {
-			if (toast === msg) toast = '';
-		}, 3000);
+	function showToast(msg: string, isError = false) {
+		if (isError) globalToast.error(msg);
+		else globalToast.success(msg);
 	}
 
 	function setFilter(next: { status?: string; rating?: string }) {
@@ -33,7 +37,11 @@
 		if (st) p.set('status', st);
 		if (rt) p.set('rating', rt);
 		const qs = p.toString();
-		goto(qs ? `/owner/reviews?${qs}` : '/owner/reviews');
+		goto(qs ? `/owner/reviews?${qs}` : '/owner/reviews', {
+			keepFocus: true,
+			noScroll: true,
+			replaceState: true
+		});
 	}
 
 	async function patchReview(
@@ -49,10 +57,10 @@
 				body: JSON.stringify(patch)
 			});
 			replyingId = null;
-			await invalidateAll();
+			await Promise.all([invalidate('app:reviews'), invalidate('app:owner-badges')]);
 			showToast(msg);
 		} catch (err) {
-			showToast(err instanceof ApiError ? err.message : 'Gagal memperbarui ulasan.');
+			showToast(err instanceof ApiError ? err.message : 'Gagal memperbarui ulasan.', true);
 		} finally {
 			busyId = null;
 		}
@@ -92,13 +100,16 @@
 			</div>
 		</div>
 
-		{#if toast}
-			<div class="rounded-xl bg-foreground px-4 py-2.5 text-sm font-bold text-white">{toast}</div>
-		{/if}
-
-		{#await data.reviews}
+		{#if reviewsRes.loading}
 			<Skeleton variant="card" count={3} />
-		{:then res}
+		{:else if reviewsRes.error}
+			<div class="rounded-2xl border border-primary/30 bg-card p-4 text-sm text-primary-strong">
+				Gagal memuat ulasan: {reviewsRes.error instanceof Error
+					? reviewsRes.error.message
+					: 'Terjadi kesalahan'}
+			</div>
+		{:else if reviewsRes.data}
+			{@const res = reviewsRes.data}
 			<dl class="grid grid-cols-2 gap-3 sm:grid-cols-4">
 				<div class="rounded-2xl border border-border bg-card px-4 py-3">
 					<dt class="text-xs font-bold text-muted-foreground">Rating Kedai</dt>
@@ -165,7 +176,7 @@
 									<span class="text-xs text-muted-foreground">
 										#{queueLabel(rev.queue_number)} · {dateTimeOf(rev.created_at)}
 									</span>
-									<span class="rounded-full px-2.5 py-0.5 text-xs font-bold {st.cls}">
+									<span class="inline-flex shrink-0 items-center whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-bold {st.cls}">
 										{st.label}
 									</span>
 								</div>
@@ -180,7 +191,7 @@
 							{#if rev.menu_ratings && rev.menu_ratings.length > 0}
 								<div class="flex flex-wrap gap-1.5">
 									{#each rev.menu_ratings as mr}
-										<span class="rounded-lg bg-background px-2.5 py-1 text-xs font-semibold ring-1 ring-border">
+										<span class="inline-flex shrink-0 items-center whitespace-nowrap rounded-lg bg-background px-2.5 py-1 text-xs font-semibold ring-1 ring-border">
 											{mr.name}: {mr.rating}★
 										</span>
 									{/each}
@@ -277,10 +288,6 @@
 					{/each}
 				</div>
 			{/if}
-		{:catch err}
-			<div class="rounded-2xl border border-primary/30 bg-card p-4 text-sm text-primary-strong">
-				Gagal memuat ulasan: {err instanceof Error ? err.message : 'Terjadi kesalahan'}
-			</div>
-		{/await}
+		{/if}
 	</div>
 </main>

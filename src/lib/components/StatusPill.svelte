@@ -30,7 +30,7 @@
 </script>
 
 <span
-	class="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-bold whitespace-nowrap {s.tone}"
+	class="inline-flex items-center gap-2 rounded-full px-3 py-1 text-xs font-bold whitespace-nowrap {s.tone}"
 >
 	<span class="size-1.5 rounded-full {s.dot}" aria-hidden="true"></span>
 	{s.label}

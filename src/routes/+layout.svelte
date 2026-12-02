@@ -1,13 +1,14 @@
 <script lang="ts">
 	import '../app.css';
 	import { onMount } from 'svelte';
-	import { invalidateAll } from '$app/navigation';
+	import { invalidate } from '$app/navigation';
 	import { page } from '$app/state';
 	import { get } from 'svelte/store';
 	import { syncActiveGuestOrders, syncGuestOrderById } from '$lib/guest';
 	import { myOrderIds } from '$lib/stores';
 	import { wsClient } from '$lib/ws';
 	import FirstVisitNotice from '$lib/components/FirstVisitNotice.svelte';
+	import ToastViewport from '$lib/components/ToastViewport.svelte';
 
 	let { children, data } = $props();
 
@@ -28,7 +29,8 @@
 
 		const unsubMsg = wsClient.subscribe(async (msg) => {
 			if (msg.event === 'store.config_updated') {
-				invalidateAll();
+				invalidate('app:config');
+				invalidate('app:admin-config');
 				return;
 			}
 			if (ORDER_WS_EVENTS.has(msg.event)) {
@@ -36,7 +38,7 @@
 				if (orderId && get(myOrderIds).includes(orderId)) {
 					await syncGuestOrderById(orderId);
 					if (page.url.pathname === '/history' || page.url.pathname === '/') {
-						invalidateAll();
+						invalidate('app:history');
 					}
 				}
 			}
@@ -46,7 +48,7 @@
 			if (get(myOrderIds).length > 0) {
 				syncActiveGuestOrders();
 			}
-			invalidateAll();
+			invalidate('app:config');
 		});
 
 		const onVisible = () => {
@@ -73,6 +75,8 @@
 <div class="min-h-dvh bg-[#fbe3e3] text-foreground">
 	{@render children()}
 </div>
+
+<ToastViewport />
 
 {#if !page.url.pathname.startsWith('/owner') && !page.url.pathname.startsWith('/superadmin')}
 	<FirstVisitNotice />

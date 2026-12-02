@@ -1,15 +1,20 @@
 <script lang="ts">
-	import { goto, invalidateAll } from '$app/navigation';
+	import { goto, invalidate } from '$app/navigation';
 	import { CheckCircle2, ImagePlus, Loader2, QrCode, RotateCcw, Store } from 'lucide-svelte';
 	import OpenStoreStockModal from '$lib/components/OpenStoreStockModal.svelte';
 	import Skeleton from '$lib/components/Skeleton.svelte';
+	import { createAsyncResource } from '$lib/async.svelte';
 	import { apiFetch, ApiError, uploadFileToPresignedUrl } from '$lib/api';
 	import { dayName, getStoreOpenStatus } from '$lib/format';
 	import { prepareUploadImage, UPLOAD_RULES, validateUploadFile } from '$lib/image';
 	import { playNotificationChime } from '$lib/sound';
+	import { toast as globalToast } from '$lib/toast.svelte';
 	import type { BusinessHour, OpenMode } from '$lib/types';
 
 	let { data } = $props();
+
+	const configRes = createAsyncResource(() => data.config);
+	const menuRes = createAsyncResource(() => data.menu);
 
 	let initialized = $state(false);
 	let storeName = $state('');
@@ -30,34 +35,29 @@
 	let uploadingQr = $state(false);
 	let openModal = $state(false);
 	let togglingStore = $state(false);
-	let toast = $state('');
 	let errorMsg = $state('');
 
 	$effect(() => {
-		data.config.then((cfg) => {
-			if (cfg && !initialized) {
-				initialized = true;
-				storeName = cfg.store_name;
-				location = cfg.location;
-				waNumber = cfg.wa_number;
-				qrisNmid = cfg.qris_nmid;
-				openMode = cfg.open_mode;
-				closedNote = cfg.closed_note;
-				payWindowMinutes = cfg.pay_window_minutes;
-				prepMinutes = cfg.prep_minutes;
-				receiptFooter = cfg.receipt_footer;
-				soundOrder = cfg.sound_order;
-				soundProof = cfg.sound_proof;
-				hours = cfg.business_hours.map((h) => ({ ...h }));
-			}
-		});
+		const cfg = configRes.data;
+		if (cfg && !initialized) {
+			initialized = true;
+			storeName = cfg.store_name;
+			location = cfg.location;
+			waNumber = cfg.wa_number;
+			qrisNmid = cfg.qris_nmid;
+			openMode = cfg.open_mode;
+			closedNote = cfg.closed_note;
+			payWindowMinutes = cfg.pay_window_minutes;
+			prepMinutes = cfg.prep_minutes;
+			receiptFooter = cfg.receipt_footer;
+			soundOrder = cfg.sound_order;
+			soundProof = cfg.sound_proof;
+			hours = cfg.business_hours.map((h) => ({ ...h }));
+		}
 	});
 
 	function showToast(msg: string) {
-		toast = msg;
-		setTimeout(() => {
-			if (toast === msg) toast = '';
-		}, 3500);
+		globalToast.success(msg);
 	}
 
 	async function setStoreMode(mode: OpenMode) {
@@ -69,7 +69,7 @@
 				body: JSON.stringify({ open_mode: mode })
 			});
 			openMode = mode;
-			await invalidateAll();
+			await Promise.all([invalidate('app:admin-config'), invalidate('app:config')]);
 		} catch (err) {
 			errorMsg = err instanceof ApiError ? err.message : 'Gagal mengubah status toko.';
 		} finally {
@@ -98,7 +98,7 @@
 					sound_proof: soundProof
 				})
 			});
-			await invalidateAll();
+			await Promise.all([invalidate('app:admin-config'), invalidate('app:config')]);
 			showToast('Pengaturan kedai & QRIS disimpan.');
 		} catch (err) {
 			errorMsg = err instanceof ApiError ? err.message : 'Gagal menyimpan pengaturan.';
@@ -145,7 +145,7 @@
 				auth: true,
 				body: JSON.stringify({ qris_image_key: presigned.object_key })
 			});
-			await invalidateAll();
+			await Promise.all([invalidate('app:admin-config'), invalidate('app:config')]);
 			showToast('Gambar QRIS statis berhasil diunggah ke R2.');
 		} catch (err) {
 			errorMsg = err instanceof Error ? err.message : 'Gagal mengunggah gambar QRIS.';
@@ -163,7 +163,7 @@
 				auth: true,
 				body: JSON.stringify({ qris_image_key: '' })
 			});
-			await invalidateAll();
+			await Promise.all([invalidate('app:admin-config'), invalidate('app:config')]);
 			showToast('Gambar QRIS dihapus.');
 		} catch (err) {
 			errorMsg = err instanceof ApiError ? err.message : 'Gagal menghapus gambar QRIS.';
@@ -180,7 +180,7 @@
 				auth: true,
 				body: JSON.stringify({ business_hours: hours })
 			});
-			await invalidateAll();
+			await Promise.all([invalidate('app:admin-config'), invalidate('app:config')]);
 			showToast('Jam operasional berhasil disimpan.');
 		} catch (err) {
 			errorMsg = err instanceof ApiError ? err.message : 'Gagal menyimpan jam operasional.';
@@ -190,29 +190,24 @@
 	}
 </script>
 
-<main class="flex-1 p-4 lg:p-6">
-	<div class="mx-auto flex max-w-4xl flex-col gap-6">
-		<div>
-			<h1 class="font-display text-2xl font-bold">Pengaturan Kedai</h1>
-			<p class="text-sm text-muted-foreground">Status buka/tutup, gambar QRIS statis, jam operasional, dan profil kedai.</p>
-		</div>
-
-		{#if toast}
-			<div class="flex items-center gap-2 rounded-2xl bg-done px-4 py-3 text-sm font-bold text-white">
-				<CheckCircle2 class="size-4" />
-				<span>{toast}</span>
-			</div>
-		{/if}
+<main class="flex-1 bg-background px-4 py-4 md:min-h-0 md:overflow-y-auto lg:px-6">
+	<div class="mx-auto flex w-full max-w-7xl flex-col gap-4">
 		{#if errorMsg}
-			<div class="rounded-2xl border border-primary/40 bg-primary/10 px-4 py-3 text-sm font-bold text-primary-strong">
+			<div class="rounded-lg border border-primary/40 bg-primary/10 px-4 py-3 text-sm font-bold text-primary-strong">
 				{errorMsg}
 			</div>
 		{/if}
 
-		{#await data.config}
-			<Skeleton variant="card" count={2} />
-		{:then cfg}
-			{#if cfg}
+		{#if configRes.loading}
+			<Skeleton variant="settings" />
+		{:else if configRes.error}
+			<div class="rounded-lg border border-primary/30 bg-card p-4 text-sm text-primary-strong">
+				Gagal memuat konfigurasi: {configRes.error instanceof Error
+					? configRes.error.message
+					: 'Terjadi kesalahan'}
+			</div>
+		{:else if configRes.data}
+			{@const cfg = configRes.data}
 				{@const status = getStoreOpenStatus(hours.length ? hours : cfg.business_hours, openMode, closedNote)}
 
 				<!-- Store Open/Closed Card -->
@@ -454,20 +449,15 @@
 						<span>Simpan Jam Operasional</span>
 					</button>
 				</form>
-			{/if}
-		{:catch err}
-			<div class="rounded-2xl border border-primary/30 bg-card p-4 text-sm text-primary-strong">
-				Gagal memuat konfigurasi: {err instanceof Error ? err.message : 'Terjadi kesalahan'}
-			</div>
-		{/await}
+		{/if}
 	</div>
 </main>
 
-{#await data.menu then mData}
+{#if menuRes.data}
 	<OpenStoreStockModal
 		open={openModal}
-		menus={mData?.items ?? []}
-		addons={mData?.addons ?? []}
+		menus={menuRes.data.items}
+		addons={menuRes.data.addons}
 		busy={togglingStore}
 		onClose={() => (openModal = false)}
 		onUseCurrentStock={async () => {
@@ -481,4 +471,4 @@
 			await goto('/owner/products?tab=stock&edit=1');
 		}}
 	/>
-{/await}
+{/if}

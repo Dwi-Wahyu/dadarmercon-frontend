@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { goto, invalidateAll } from '$app/navigation';
+	import { goto, invalidate } from '$app/navigation';
 	import { page } from '$app/state';
 	import {
 		ImagePlus,
@@ -15,22 +15,29 @@
 		UtensilsCrossed,
 		X
 	} from 'lucide-svelte';
+	import CustomSelect from '$lib/components/CustomSelect.svelte';
 	import Skeleton from '$lib/components/Skeleton.svelte';
+	import { createAsyncResource } from '$lib/async.svelte';
 	import { apiFetch, ApiError, uploadFileToPresignedUrl } from '$lib/api';
 	import { rupiah } from '$lib/format';
 	import { prepareUploadImage, UPLOAD_RULES, validateUploadFile } from '$lib/image';
 	import { isItemTracked, LOW_STOCK } from '$lib/stock';
+	import { toast as globalToast } from '$lib/toast.svelte';
 	import { authSession } from '$lib/stores';
 	import { wsClient } from '$lib/ws';
 	import type { AdminAddon, AdminMenuItem, Category } from '$lib/types';
 
 	let { data } = $props();
 
+	const combinedRes = createAsyncResource(
+		() => Promise.all([data.menu, data.categories]),
+		() => `${data.tab}|${data.cat}`
+	);
+
 	type Tab = 'stock' | 'menu' | 'addon';
 	let tab = $state<Tab>('stock');
 	let search = $state('');
 	let catFilter = $state('all');
-	let toast = $state('');
 	let busy = $state(false);
 
 	// Daily Stock Edit Mode
@@ -87,6 +94,7 @@
 		if (t === 'stock' || t === 'menu' || t === 'addon') {
 			tab = t;
 		}
+		catFilter = data.cat ?? 'all';
 		if (page.url.searchParams.get('edit') === '1') {
 			tab = 'stock';
 			editingStock = true;
@@ -96,17 +104,14 @@
 	onMount(() => {
 		const unsub = wsClient.subscribe((msg) => {
 			if (msg.event === 'stock.updated') {
-				invalidateAll();
+				invalidate('app:admin-menu');
 			}
 		});
 		return () => unsub();
 	});
 
 	function showToast(msg: string) {
-		toast = msg;
-		setTimeout(() => {
-			if (toast === msg) toast = '';
-		}, 3000);
+		globalToast.success(msg);
 	}
 
 	function slugify(s: string): string {
@@ -182,7 +187,7 @@
 				auth: true,
 				body: JSON.stringify({ entries })
 			});
-			await invalidateAll();
+			await invalidate('app:admin-menu');
 			exitStockEdit();
 			showToast('Stok harian disimpan dan dikunci.');
 		} catch (err) {
@@ -199,7 +204,7 @@
 				auth: true,
 				body: JSON.stringify({ kind, id, tracked })
 			});
-			await invalidateAll();
+			await invalidate('app:admin-menu');
 		} catch (err) {
 			showToast(err instanceof ApiError ? err.message : 'Gagal memperbarui pelacakan stok.');
 		}
@@ -361,7 +366,7 @@
 
 			resetMenuImageSelection();
 			menuModal = false;
-			await invalidateAll();
+			await invalidate('app:admin-menu');
 			showToast('Menu berhasil disimpan.');
 		} catch (err) {
 			mModalError = err instanceof ApiError ? err.message : 'Gagal menyimpan menu.';
@@ -376,7 +381,7 @@
 				method: 'PATCH',
 				auth: true
 			});
-			await invalidateAll();
+			await invalidate('app:admin-menu');
 		} catch (err) {
 			showToast(err instanceof ApiError ? err.message : 'Gagal mengubah status.');
 		}
@@ -386,7 +391,7 @@
 		if (!confirm('Hapus menu ini? (Soft-delete jika ada pesanan aktif)')) return;
 		try {
 			await apiFetch(`/api/admin/menu/${id}`, { method: 'DELETE', auth: true });
-			await invalidateAll();
+			await invalidate('app:admin-menu');
 			showToast('Menu dihapus / dinonaktifkan.');
 		} catch (err) {
 			showToast(err instanceof ApiError ? err.message : 'Gagal menghapus menu.');
@@ -452,7 +457,7 @@
 				});
 			}
 			addonModal = false;
-			await invalidateAll();
+			await invalidate('app:admin-menu');
 			showToast('Add-on berhasil disimpan.');
 		} catch (err) {
 			showToast(err instanceof ApiError ? err.message : 'Gagal menyimpan add-on.');
@@ -466,13 +471,13 @@
 			method: 'PATCH',
 			auth: true
 		});
-		await invalidateAll();
+		await invalidate('app:admin-menu');
 	}
 
 	async function removeAddon(id: string) {
 		if (!confirm('Hapus add-on ini?')) return;
 		await apiFetch(`/api/admin/addons/${id}`, { method: 'DELETE', auth: true });
-		await invalidateAll();
+		await invalidate('app:admin-menu');
 		showToast('Add-on dihapus.');
 	}
 
@@ -505,7 +510,7 @@
 			editingCatId = null;
 			cLabel = '';
 			cSlug = '';
-			await invalidateAll();
+			await invalidate('app:admin-menu');
 			showToast('Kategori disimpan.');
 		} catch (err) {
 			showToast(err instanceof ApiError ? err.message : 'Gagal menyimpan kategori.');
@@ -518,7 +523,7 @@
 		if (!confirm('Hapus kategori ini?')) return;
 		try {
 			await apiFetch(`/api/admin/categories/${id}`, { method: 'DELETE', auth: true });
-			await invalidateAll();
+			await invalidate('app:admin-menu');
 			showToast('Kategori dihapus.');
 		} catch (err) {
 			showToast(err instanceof ApiError ? err.message : 'Gagal menghapus kategori.');
@@ -526,11 +531,18 @@
 	}
 </script>
 
-<main class="flex-1 p-4 lg:p-6">
+<main class="flex-1 bg-background px-4 py-4 md:min-h-0 md:overflow-y-auto lg:px-6">
 	<div class="mx-auto flex max-w-7xl flex-col gap-4">
-		{#await Promise.all([data.menu, data.categories])}
-			<Skeleton variant="table" count={5} />
-		{:then [menuData, categories]}
+		{#if combinedRes.loading}
+			<Skeleton variant="products" />
+		{:else if combinedRes.error}
+			<div class="rounded-lg border border-primary/30 bg-card p-4 text-sm text-primary-strong">
+				Gagal memuat produk: {combinedRes.error instanceof Error
+					? combinedRes.error.message
+					: 'Terjadi kesalahan'}
+			</div>
+		{:else if combinedRes.data}
+			{@const [menuData, categories] = combinedRes.data}
 			{@const trackedMenus = menuData.items.filter(isItemTracked)}
 			{@const trackedAddons = menuData.addons.filter(isItemTracked)}
 			{@const trackedAll = [...trackedMenus, ...trackedAddons]}
@@ -546,7 +558,14 @@
 							type="button"
 							role="tab"
 							aria-selected={tab === t.id}
-							onclick={() => (tab = t.id as Tab)}
+							onclick={() => {
+								tab = t.id as Tab;
+								goto(`/owner/products?tab=${t.id}`, {
+									keepFocus: true,
+									noScroll: true,
+									replaceState: true
+								});
+							}}
 							class="min-h-10 rounded-lg px-3.5 text-xs font-extrabold whitespace-nowrap transition-colors {tab === t.id
 								? 'bg-foreground text-white'
 								: 'text-foreground hover:bg-primary/10'}"
@@ -600,10 +619,6 @@
 				{/if}
 			</div>
 
-			{#if toast}
-				<div class="rounded-xl bg-foreground px-4 py-2.5 text-sm font-bold text-white">{toast}</div>
-			{/if}
-
 			{#if tab === 'stock'}
 				{@const okCount = trackedAll.filter((i) => stockStatusBadge(i.stock, i.available).label === 'Tersedia').length}
 				{@const lowCount = trackedAll.filter((i) => stockStatusBadge(i.stock, i.available).label === 'Menipis').length}
@@ -651,7 +666,7 @@
 									{/if}
 									<div class="mt-1 flex items-center gap-2">
 										<span class="text-xs font-semibold text-muted-foreground tabular-nums">{rupiah(m.price_cents)}</span>
-										<span class="rounded-md px-2 py-0.5 text-[11px] font-bold {st.cls}">{st.label}</span>
+										<span class="inline-flex shrink-0 items-center whitespace-nowrap rounded-md px-2 py-0.5 text-[11px] font-bold {st.cls}">{st.label}</span>
 									</div>
 								</div>
 
@@ -703,7 +718,7 @@
 									<p class="truncate text-sm font-bold">{a.name}</p>
 									<div class="mt-1 flex items-center gap-2">
 										<span class="text-xs font-semibold text-muted-foreground tabular-nums">{rupiah(a.price_cents)}</span>
-										<span class="rounded-md px-2 py-0.5 text-[11px] font-bold {st.cls}">{st.label}</span>
+										<span class="inline-flex shrink-0 items-center whitespace-nowrap rounded-md px-2 py-0.5 text-[11px] font-bold {st.cls}">{st.label}</span>
 									</div>
 								</div>
 
@@ -778,15 +793,27 @@
 								class="h-10 w-full rounded-xl border border-border bg-card pr-3 pl-9 text-sm"
 							/>
 						</div>
-						<select
-							bind:value={catFilter}
-							class="h-10 rounded-xl border border-border bg-card px-3 text-sm font-bold"
-						>
-							<option value="all">Semua Kategori</option>
-							{#each categories as c}
-								<option value={c.slug}>{c.label}</option>
-							{/each}
-						</select>
+						<div class="w-48 [&>button]:h-10 [&>button]:min-h-10! [&>button]:rounded-xl [&>button]:border [&>button]:border-border [&>button]:bg-card [&>button]:px-3 [&>button]:text-sm">
+							<CustomSelect
+								id="prod-cat-filter"
+								ariaLabel="Filter kategori produk"
+								bind:value={catFilter}
+								options={[
+									{ value: 'all', label: 'Semua Kategori' },
+									...categories.map((c) => ({ value: c.slug, label: c.label }))
+								]}
+								onchange={(nextCat) => {
+									const p = new URLSearchParams();
+									p.set('tab', tab);
+									if (nextCat && nextCat !== 'all') p.set('cat', nextCat);
+									goto(`/owner/products?${p.toString()}`, {
+										keepFocus: true,
+										noScroll: true,
+										replaceState: true
+									});
+								}}
+							/>
+						</div>
 						{#if isOwner}
 							<button
 								type="button"
@@ -839,7 +866,7 @@
 								<button
 									type="button"
 									onclick={() => toggleMenuAvail(item.id)}
-									class="rounded-full px-3 py-1 text-xs font-extrabold {item.available
+									class="inline-flex shrink-0 items-center whitespace-nowrap rounded-full px-3 py-1 text-xs font-extrabold {item.available
 										? 'bg-done-soft text-done'
 										: 'bg-muted text-muted-foreground'}"
 								>
@@ -891,18 +918,18 @@
 									<td class="p-3 font-bold">{a.name}</td>
 									<td class="p-3 text-right font-bold">{rupiah(a.price_cents)}</td>
 									<td class="p-3 text-right text-muted-foreground">{rupiah(a.hpp_cents)}</td>
-									<td class="p-3 text-center text-xs font-bold">
+									<td class="p-3 text-center text-xs font-bold whitespace-nowrap">
 										{#if a.shared_stock_role}
-											<span class="rounded-md bg-muted px-2 py-0.5 text-muted-foreground">Ikut Stok Nastel</span>
+											<span class="inline-flex shrink-0 items-center whitespace-nowrap rounded-md bg-muted px-2 py-0.5 text-muted-foreground">Ikut Stok Nastel</span>
 										{:else}
 											{a.stock ?? '–'}
 										{/if}
 									</td>
-									<td class="p-3 text-center">
+									<td class="p-3 text-center whitespace-nowrap">
 										<button
 											type="button"
 											onclick={() => toggleAddonAvail(a.id)}
-											class="rounded-full px-3 py-1 text-xs font-extrabold {a.available
+											class="inline-flex shrink-0 items-center whitespace-nowrap rounded-full px-3 py-1 text-xs font-extrabold {a.available
 												? 'bg-done-soft text-done'
 												: 'bg-muted text-muted-foreground'}"
 										>
@@ -1057,20 +1084,37 @@
 				</div>
 			{/if}
 
-			<!-- Menu Editor Modal -->
+			<!-- Menu Editor Drawer -->
 			{#if menuModal}
-				<div class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-					<div class="flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden rounded-3xl bg-card shadow-2xl">
-						<div class="flex items-center justify-between border-b border-border px-5 py-3.5">
-							<h2 class="font-display text-lg font-bold">
+				<div
+					class="fixed inset-0 z-50 flex flex-col justify-end bg-foreground/60 md:flex-row md:justify-end"
+					role="dialog"
+					aria-modal="true"
+					aria-labelledby="menu-drawer-title"
+					tabindex="-1"
+					onkeydown={(e) => e.key === 'Escape' && (menuModal = false)}
+					onclick={() => (menuModal = false)}
+				>
+					<div
+						class="flex max-h-[92dvh] w-full animate-[sheet-up_180ms_ease-out] flex-col overflow-hidden rounded-t-2xl border-t border-border bg-card md:h-full md:max-h-none md:max-w-xl md:animate-[drawer-in-right_180ms_ease-out] md:rounded-none md:border-t-0 md:border-l"
+						role="presentation"
+						onclick={(e) => e.stopPropagation()}
+					>
+						<div class="flex shrink-0 items-center justify-between gap-3 border-b border-border/80 px-5 py-4">
+							<h2 id="menu-drawer-title" class="font-display text-xl font-bold">
 								{editingMenuId ? 'Edit Menu' : 'Tambah Menu Baru'}
 							</h2>
-							<button type="button" onclick={() => (menuModal = false)}>
-								<X class="size-5" />
+							<button
+								type="button"
+								onclick={() => (menuModal = false)}
+								class="grid size-11 shrink-0 place-items-center rounded-xl border border-border bg-background hover:bg-primary/10"
+								aria-label="Tutup form produk"
+							>
+								<X class="size-5" aria-hidden="true" />
 							</button>
 						</div>
 
-						<form onsubmit={saveMenu} class="flex flex-1 flex-col gap-3 overflow-y-auto p-5 text-sm">
+						<form onsubmit={saveMenu} class="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-5 text-sm">
 							<div class="grid gap-3 sm:grid-cols-2">
 								<div>
 									<label class="text-xs font-bold" for="m-name">Nama Menu</label>
@@ -1093,11 +1137,14 @@
 								</div>
 								<div>
 									<label class="text-xs font-bold" for="m-cat">Kategori</label>
-									<select id="m-cat" bind:value={mCatId} class="mt-1 min-h-10 w-full rounded-xl border border-border bg-card px-3">
-										{#each categories as c}
-											<option value={c.id}>{c.label}</option>
-										{/each}
-									</select>
+									<div class="mt-1 [&>button]:min-h-10 [&>button]:rounded-xl [&>button]:border [&>button]:border-border [&>button]:px-3 [&>button]:text-sm">
+										<CustomSelect
+											id="m-cat"
+											ariaLabel="Kategori produk"
+											bind:value={mCatId}
+											options={categories.map((c) => ({ value: c.id, label: c.label }))}
+										/>
+									</div>
 								</div>
 							</div>
 
@@ -1198,17 +1245,36 @@
 				</div>
 			{/if}
 
-			<!-- Addon Modal -->
+			<!-- Addon Editor Drawer -->
 			{#if addonModal}
-				<div class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-					<div class="w-full max-w-md rounded-3xl bg-card p-5 shadow-2xl">
-						<div class="flex items-center justify-between">
-							<h2 class="font-display text-lg font-bold">
+				<div
+					class="fixed inset-0 z-50 flex flex-col justify-end bg-foreground/60 md:flex-row md:justify-end"
+					role="dialog"
+					aria-modal="true"
+					aria-labelledby="addon-drawer-title"
+					tabindex="-1"
+					onkeydown={(e) => e.key === 'Escape' && (addonModal = false)}
+					onclick={() => (addonModal = false)}
+				>
+					<div
+						class="flex max-h-[92dvh] w-full animate-[sheet-up_180ms_ease-out] flex-col overflow-hidden rounded-t-2xl border-t border-border bg-card md:h-full md:max-h-none md:max-w-xl md:animate-[drawer-in-right_180ms_ease-out] md:rounded-none md:border-t-0 md:border-l"
+						role="presentation"
+						onclick={(e) => e.stopPropagation()}
+					>
+						<div class="flex shrink-0 items-center justify-between gap-3 border-b border-border/80 px-5 py-4">
+							<h2 id="addon-drawer-title" class="font-display text-xl font-bold">
 								{editingAddonId ? 'Edit Add-on' : 'Tambah Add-on'}
 							</h2>
-							<button type="button" onclick={() => (addonModal = false)}><X class="size-5" /></button>
+							<button
+								type="button"
+								onclick={() => (addonModal = false)}
+								class="grid size-11 shrink-0 place-items-center rounded-xl border border-border bg-background hover:bg-primary/10"
+								aria-label="Tutup form add-on"
+							>
+								<X class="size-5" aria-hidden="true" />
+							</button>
 						</div>
-						<form onsubmit={saveAddon} class="mt-4 flex flex-col gap-3 text-sm">
+						<form onsubmit={saveAddon} class="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-5 text-sm">
 							<input required bind:value={aName} placeholder="Nama Add-on" class="min-h-10 rounded-xl border border-border px-3" />
 							<input bind:value={aSlug} placeholder="Slug (opsional)" class="min-h-10 rounded-xl border border-border px-3" />
 							<div class="grid grid-cols-2 gap-3">
@@ -1248,10 +1314,6 @@
 					</div>
 				</div>
 			{/if}
-		{:catch err}
-			<div class="rounded-2xl border border-primary/30 bg-card p-4 text-sm text-primary-strong">
-				Gagal memuat produk: {err instanceof Error ? err.message : 'Terjadi kesalahan'}
-			</div>
-		{/await}
+		{/if}
 	</div>
 </main>

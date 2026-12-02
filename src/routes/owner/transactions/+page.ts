@@ -3,7 +3,8 @@ import { apiFetch } from '$lib/api';
 import type { AdminOrder } from '$lib/types';
 import type { PageLoad } from './$types';
 
-export const load: PageLoad = async ({ fetch, url }) => {
+export const load: PageLoad = async ({ fetch, url, depends }) => {
+	depends('app:transactions');
 	const params = new URLSearchParams();
 	for (const key of ['status', 'source', 'date_from', 'date_to', 'q', 'page']) {
 		const v = url.searchParams.get(key);
