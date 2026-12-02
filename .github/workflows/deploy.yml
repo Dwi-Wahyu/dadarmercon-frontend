@@ -1,0 +1,120 @@
+name: Build & Deploy Frontend
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-dadarmercon-frontend
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-deploy:
+    name: Build Static Frontend & Deploy to VPS
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Guard against tracked secret files
+        run: |
+          if git ls-files | grep -E '(^|/)\.env(\.|$)|\.key$|\.pem$|secrets\.env$' | grep -vE '\.(example|test)$'; then
+            echo "❌ Tracked .env or secret file detected in repository! Aborting."
+            exit 1
+          fi
+
+      - name: Validate deployment secrets
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+        run: |
+          : "${VPS_HOST:?Missing GitHub secret VPS_HOST}"
+          : "${VPS_USER:?Missing GitHub secret VPS_USER}"
+          : "${VPS_SSH_KEY:?Missing GitHub secret VPS_SSH_KEY}"
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Install dependencies
+        run: |
+          if [ -f bun.lock ]; then
+            bun install --frozen-lockfile
+          else
+            bun install
+          fi
+
+      - name: Build SvelteKit static bundle (production mode)
+        env:
+          NODE_ENV: production
+          PUBLIC_APP_ENV: production
+          PUBLIC_API_BASE_URL: ""
+          PUBLIC_WS_BASE_URL: ""
+        run: bunx vite build --mode production
+
+      - name: Scan build output for credential or LAN leaks
+        run: |
+          test -f build/index.html
+          if grep -rnIE --exclude='*.map' "JWT_SECRET|R2_SECRET_ACCESS_KEY|VAPID_PRIVATE_KEY|BEGIN [A-Z ]*PRIVATE KEY|postgres://|redis://" build/; then
+            echo "❌ Potential secret or internal credential detected in build/!"
+            exit 1
+          fi
+          echo "✅ build/ credential leak check passed."
+
+      - name: Deploy static release atomically to VPS
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+          RELEASE_SHA: ${{ github.sha }}
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "${VPS_SSH_KEY}" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          if [ -n "${VPS_KNOWN_HOSTS:-}" ]; then
+            printf '%s\n' "${VPS_KNOWN_HOSTS}" > ~/.ssh/known_hosts
+          else
+            ssh-keyscan -T 10 -H "${VPS_HOST}" >> ~/.ssh/known_hosts
+          fi
+          chmod 644 ~/.ssh/known_hosts
+
+          SSH_OPTS="-i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o BatchMode=yes"
+          BASE="/var/www/dadarmercon"
+          REL="${BASE}/releases/${RELEASE_SHA}"
+
+          ssh ${SSH_OPTS} "${VPS_USER}@${VPS_HOST}" "mkdir -p '${REL}'"
+          rsync -az --delete -e "ssh ${SSH_OPTS}" "build/" "${VPS_USER}@${VPS_HOST}:${REL}/"
+
+          ssh ${SSH_OPTS} "${VPS_USER}@${VPS_HOST}" "bash -s" -- "${BASE}" "${REL}" "${RELEASE_SHA}" <<'EOF'
+          set -euo pipefail
+          BASE="$1"
+          REL="$2"
+          RELEASE_SHA="$3"
+          PREV="$(readlink -f "${BASE}/current" 2>/dev/null || true)"
+
+          ln -sfn "${REL}" "${BASE}/current"
+
+          if ! curl -sfk -H "Host: dadar-mercon-kudapan.my.id" "https://127.0.0.1/" >/dev/null; then
+            echo "❌ Frontend health check failed! Rolling back..."
+            if [ -n "$PREV" ] && [ -d "$PREV" ] && [ "$PREV" != "$REL" ]; then
+              ln -sfn "$PREV" "${BASE}/current"
+            fi
+            exit 1
+          fi
+
+          cd "${BASE}/releases"
+          (ls -1dt */ 2>/dev/null | grep -v "^${RELEASE_SHA}/$" || true) | tail -n +3 | xargs -r rm -rf
+          echo "✅ dadarmercon frontend deployed (${RELEASE_SHA}) and healthy."
+          EOF
+
+      - name: Cleanup SSH key
+        if: always()
+        run: rm -f ~/.ssh/deploy_key ~/.ssh/known_hosts

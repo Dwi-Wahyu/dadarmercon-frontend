@@ -1,0 +1,21 @@
+{
+  "name": "Dadar Mercon — Pesan & Kasir",
+  "short_name": "Dadar Mercon",
+  "description": "Sistem pemesanan mandiri dan kasir Kantin Dadar Mercon",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#fef2f2",
+  "theme_color": "#dc2626",
+  "icons": [
+    {
+      "src": "/favicon.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

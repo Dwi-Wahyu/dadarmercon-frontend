@@ -1,0 +1,472 @@
+<script lang="ts">
+	import { onMount } from 'svelte';
+	import { goto, invalidateAll } from '$app/navigation';
+	import { AlertCircle, ArrowRight, PackageCheck, TrendingDown, TrendingUp } from 'lucide-svelte';
+	import OpenStoreStockModal from '$lib/components/OpenStoreStockModal.svelte';
+	import Skeleton from '$lib/components/Skeleton.svelte';
+	import { apiFetch } from '$lib/api';
+	import { getStoreOpenStatus, rupiah, timeOf } from '$lib/format';
+	import { wsClient } from '$lib/ws';
+	import type { AnalyticsBucket } from '$lib/types';
+
+	let { data } = $props();
+
+	let showRevenue = $state(true);
+	let showProfit = $state(true);
+	let activeBucketIdx = $state<number | null>(null);
+	let chartWrapWidth = $state(640);
+	let openModal = $state(false);
+	let togglingStore = $state(false);
+	let toast = $state('');
+
+	const PERIODS = [
+		{ id: 'today', label: 'Hari Ini', compareLabel: '' },
+		{ id: '7d', label: '7 Hari', compareLabel: 'vs 7 hari sebelumnya' },
+		{ id: 'month', label: 'Bulan Ini', compareLabel: 'vs periode bulan lalu' }
+	];
+
+	onMount(() => {
+		const unsub = wsClient.subscribe((msg) => {
+			if (['order.created', 'order.status_changed', 'payment.verified', 'store.config_updated'].includes(msg.event)) {
+				invalidateAll();
+			}
+		});
+		return () => unsub();
+	});
+
+	function showToast(msg: string) {
+		toast = msg;
+		setTimeout(() => {
+			if (toast === msg) toast = '';
+		}, 3000);
+	}
+
+	function deltaPct(cur: number, prev: number | null): number | null {
+		if (prev === null || prev === 0) return null;
+		return Math.round(((cur - prev) / prev) * 100);
+	}
+
+	function compactRupiah(n: number): string {
+		if (n === 0) return 'Rp0';
+		const abs = Math.abs(n);
+		const sign = n < 0 ? '-' : '';
+		if (abs >= 1_000_000) return `${sign}Rp${(abs / 1_000_000).toFixed(1).replace(/\.0$/, '')}jt`;
+		if (abs >= 1_000) return `${sign}Rp${Math.round(abs / 1_000)}rb`;
+		return `${sign}Rp${abs}`;
+	}
+
+	async function setStoreMode(mode: 'open' | 'closed') {
+		togglingStore = true;
+		try {
+			await apiFetch('/api/config', {
+				method: 'PATCH',
+				auth: true,
+				body: JSON.stringify({ open_mode: mode })
+			});
+			await invalidateAll();
+		} finally {
+			togglingStore = false;
+		}
+	}
+
+	function buildChartGeometry(buckets: AnalyticsBucket[], width: number) {
+		const H = 260;
+		const PAD = { top: 16, right: 16, bottom: 32, left: 56 };
+		const plotW = Math.max(200, width - PAD.left - PAD.right);
+		const plotH = H - PAD.top - PAD.bottom;
+		const n = buckets.length;
+
+		const vals = buckets.flatMap((b) => [
+			showRevenue && b.revenue_cents !== null ? b.revenue_cents : 0,
+			showProfit && b.profit_cents !== null ? b.profit_cents : 0
+		]);
+		const maxRaw = Math.max(100_000, ...vals);
+		const minRaw = Math.min(0, ...vals);
+		const roughStep = (maxRaw - minRaw) / 4;
+		const mag = 10 ** Math.floor(Math.log10(roughStep));
+		const norm = roughStep / mag;
+		const factor = norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 2.5 ? 2.5 : norm <= 5 ? 5 : 10;
+		const step = factor * mag;
+		const yMin = minRaw < 0 ? Math.floor(minRaw / step) * step : 0;
+		const yMax = yMin + Math.ceil((maxRaw - yMin) / step) * step;
+		const ticks: number[] = [];
+		for (let v = yMin; v <= yMax + 1e-6; v += step) ticks.push(v);
+
+		const x = (i: number) => PAD.left + (n <= 1 ? plotW / 2 : (plotW * i) / (n - 1));
+		const y = (v: number) => PAD.top + plotH - ((v - yMin) / (yMax - yMin || 1)) * plotH;
+
+		const pathFor = (pick: (b: AnalyticsBucket) => number | null) => {
+			let d = '';
+			let pen = false;
+			buckets.forEach((b, i) => {
+				const v = pick(b);
+				if (v === null) {
+					pen = false;
+					return;
+				}
+				d += `${pen ? 'L' : 'M'}${x(i).toFixed(1)} ${y(v).toFixed(1)} `;
+				pen = true;
+			});
+			return d.trim();
+		};
+
+		return { H, PAD, plotW, plotH, ticks, x, y, pathFor };
+	}
+</script>
+
+<main class="flex-1 p-4 lg:p-6">
+	<div class="mx-auto flex max-w-7xl flex-col gap-5">
+		<div class="flex flex-wrap items-center justify-between gap-3">
+			<div class="flex flex-wrap items-center gap-2.5">
+				{#await data.adminConfig then cfg}
+					{#if cfg}
+						{@const storeStatus = getStoreOpenStatus(cfg.business_hours, cfg.open_mode, cfg.closed_note)}
+						<div class="inline-flex h-10 items-center gap-3 rounded-xl border border-border bg-card pr-2 pl-3">
+							<span class="size-2.5 shrink-0 rounded-full {storeStatus.open ? 'bg-done' : 'bg-primary'}"></span>
+							<span class="font-display text-sm font-bold">
+								{storeStatus.open ? 'Kedai Buka' : 'Kedai Tutup'}
+							</span>
+							<button
+								type="button"
+								role="switch"
+								disabled={togglingStore}
+								aria-checked={storeStatus.open}
+								aria-label="Ubah status kedai"
+								onclick={() => {
+									if (storeStatus.open) {
+										setStoreMode('closed').then(() => showToast('Kedai ditutup sementara.'));
+									} else {
+										openModal = true;
+									}
+								}}
+								class="grid h-9 place-items-center px-1"
+							>
+								<span
+									class="relative inline-flex h-6 w-11 items-center rounded-full p-0.5 transition-colors {storeStatus.open
+										? 'bg-done'
+										: 'bg-muted-foreground/45'}"
+								>
+									<span
+										class="size-5 rounded-full bg-white shadow transition-transform {storeStatus.open
+											? 'translate-x-5'
+											: 'translate-x-0'}"
+									></span>
+								</span>
+							</button>
+						</div>
+					{/if}
+				{/await}
+
+				<a
+					href="/owner/products?tab=stock"
+					class="inline-flex h-10 items-center gap-2 rounded-xl border border-border bg-card px-3 font-display text-sm font-bold text-foreground hover:border-primary/40 hover:bg-primary/10"
+				>
+					<PackageCheck class="size-4 text-primary" />
+					Update Stok
+				</a>
+			</div>
+
+			<div class="inline-flex rounded-xl border border-border bg-card p-1">
+				{#each PERIODS as p}
+					<button
+						type="button"
+						onclick={() => {
+							activeBucketIdx = null;
+							goto(`/owner/dashboard?period=${p.id}`);
+						}}
+						class="rounded-lg px-3.5 py-1.5 text-xs font-extrabold transition-colors {data.period === p.id ||
+						(data.period === '30d' && p.id === 'month')
+							? 'bg-primary text-on-primary'
+							: 'text-muted-foreground hover:text-foreground'}"
+					>
+						{p.label}
+					</button>
+				{/each}
+			</div>
+		</div>
+
+		{#if toast}
+			<div class="rounded-xl bg-foreground px-4 py-2.5 text-sm font-bold text-white">{toast}</div>
+		{/if}
+
+		{#await data.analytics}
+			<Skeleton variant="kpi" count={4} />
+			<Skeleton variant="card" count={2} />
+		{:then stats}
+			{#if stats}
+				{@const periodMeta = PERIODS.find((p) => p.id === data.period) ?? PERIODS[0]}
+				{@const revDelta = deltaPct(stats.revenue_cents, stats.prev_revenue_cents)}
+				{@const profDelta = deltaPct(stats.profit_cents, stats.prev_profit_cents)}
+
+				{#if stats.pending_verify_count > 0}
+					<a
+						href="/owner/orders"
+						class="flex items-center justify-between gap-3 rounded-2xl border-2 border-waiting/40 bg-waiting-soft px-4 py-3 text-waiting transition hover:border-waiting"
+					>
+						<div class="flex items-center gap-2.5">
+							<AlertCircle class="size-5 shrink-0" />
+							<span class="text-sm font-extrabold">
+								{stats.pending_verify_count} pesanan menunggu verifikasi bukti bayar!
+							</span>
+						</div>
+						<span class="inline-flex items-center gap-1 text-xs font-extrabold">
+							Buka Order Board <ArrowRight class="size-4" />
+						</span>
+					</a>
+				{/if}
+
+				<p class="text-xs font-semibold text-muted-foreground">
+					Diperbarui {timeOf(Date.now())} · <span class="text-foreground">{stats.live_paid_count}</span> transaksi lunas
+				</p>
+
+				<!-- KPI Cards -->
+				<div class="grid grid-cols-2 gap-3 sm:grid-cols-5">
+					<div class="rounded-2xl border border-border bg-card p-4 shadow-sm">
+						<p class="text-xs font-bold text-muted-foreground">Pendapatan Kotor</p>
+						<p class="mt-1 font-display text-xl font-bold text-primary-strong tabular-nums">
+							{rupiah(stats.revenue_cents)}
+						</p>
+						{#if revDelta !== null}
+							<p class="mt-1 inline-flex items-center gap-1 text-xs font-bold {revDelta >= 0 ? 'text-done' : 'text-primary-strong'}">
+								{#if revDelta >= 0}
+									<TrendingUp class="size-3.5" /> +{revDelta}%
+								{:else}
+									<TrendingDown class="size-3.5" /> {revDelta}%
+								{/if}
+								<span class="text-muted-foreground">{periodMeta.compareLabel}</span>
+							</p>
+						{/if}
+					</div>
+
+					<div class="rounded-2xl border border-border bg-card p-4 shadow-sm">
+						<p class="text-xs font-bold text-muted-foreground">Total HPP</p>
+						<p class="mt-1 font-display text-xl font-bold tabular-nums">
+							{rupiah(stats.hpp_cents)}
+						</p>
+					</div>
+
+					<div class="rounded-2xl border border-border bg-card p-4 shadow-sm">
+						<p class="text-xs font-bold text-muted-foreground">Est. Profit Bersih</p>
+						<p class="mt-1 font-display text-xl font-bold text-done tabular-nums">
+							{rupiah(stats.profit_cents)}
+						</p>
+						{#if profDelta !== null}
+							<p class="mt-1 inline-flex items-center gap-1 text-xs font-bold {profDelta >= 0 ? 'text-done' : 'text-primary-strong'}">
+								{profDelta >= 0 ? `+${profDelta}%` : `${profDelta}%`}
+							</p>
+						{/if}
+					</div>
+
+					<div class="rounded-2xl border border-border bg-card p-4 shadow-sm">
+						<p class="text-xs font-bold text-muted-foreground">Margin</p>
+						<p class="mt-1 font-display text-xl font-bold tabular-nums">{stats.margin_pct}%</p>
+					</div>
+
+					<div class="col-span-2 rounded-2xl border border-border bg-card p-4 shadow-sm sm:col-span-1">
+						<p class="text-xs font-bold text-muted-foreground">Order Selesai</p>
+						<p class="mt-1 font-display text-xl font-bold tabular-nums">
+							{stats.completed_orders}
+						</p>
+						<p class="mt-1 text-xs text-muted-foreground">
+							QR {stats.qr_orders} · POS {stats.pos_orders}
+						</p>
+					</div>
+				</div>
+
+				<!-- Revenue & Profit SVG Line Chart -->
+				{@const geo = buildChartGeometry(stats.buckets, chartWrapWidth)}
+				{@const activeBucket = activeBucketIdx !== null ? stats.buckets[activeBucketIdx] : null}
+				<section class="rounded-3xl border border-border bg-card p-5 shadow-sm">
+					<div class="flex flex-wrap items-center justify-between gap-2">
+						<div>
+							<h2 class="font-display text-lg font-bold">Omzet vs Profit Bersih</h2>
+							{#if activeBucket}
+								<p class="text-xs font-bold text-primary tabular-nums">
+									{activeBucket.full_label}: Omzet {rupiah(activeBucket.revenue_cents ?? 0)} · Profit {rupiah(activeBucket.profit_cents ?? 0)} ({activeBucket.transactions} transaksi)
+								</p>
+							{:else}
+								<p class="text-xs text-muted-foreground">Arahkan kursor atau ketuk titik untuk detail per periode.</p>
+							{/if}
+						</div>
+						<div class="flex items-center gap-3 text-xs font-bold">
+							<button
+								type="button"
+								onclick={() => {
+									if (showRevenue && !showProfit) return;
+									showRevenue = !showRevenue;
+								}}
+								class="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 {showRevenue ? 'text-foreground' : 'text-muted-foreground opacity-50'}"
+							>
+								<span class="h-0.5 w-4 rounded-full bg-primary"></span> Omzet
+							</button>
+							<button
+								type="button"
+								onclick={() => {
+									if (showProfit && !showRevenue) return;
+									showProfit = !showProfit;
+								}}
+								class="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 {showProfit ? 'text-foreground' : 'text-muted-foreground opacity-50'}"
+							>
+								<span class="h-0.5 w-4 rounded-full bg-done"></span> Profit Bersih
+							</button>
+						</div>
+					</div>
+
+					<div class="mt-3 w-full overflow-x-auto" bind:clientWidth={chartWrapWidth}>
+						<svg width={Math.max(320, chartWrapWidth)} height={geo.H} class="select-none">
+							{#each geo.ticks as t}
+								<line
+									x1={geo.PAD.left}
+									x2={Math.max(320, chartWrapWidth) - geo.PAD.right}
+									y1={geo.y(t)}
+									y2={geo.y(t)}
+									class="stroke-border/70"
+									stroke-width="1"
+								/>
+								<text
+									x={geo.PAD.left - 8}
+									y={geo.y(t)}
+									text-anchor="end"
+									dominant-baseline="middle"
+									class="fill-muted-foreground text-[11px] font-bold tabular-nums"
+								>
+									{compactRupiah(t)}
+								</text>
+							{/each}
+
+							{#each stats.buckets as b, i}
+								{#if data.period !== 'month' || i % 5 === 0}
+									<text
+										x={geo.x(i)}
+										y={geo.H - 10}
+										text-anchor="middle"
+										class="fill-muted-foreground text-[11px] font-bold tabular-nums"
+									>
+										{b.label}
+									</text>
+								{/if}
+							{/each}
+
+							{#if showRevenue}
+								<path
+									d={geo.pathFor((b) => b.revenue_cents)}
+									fill="none"
+									class="stroke-primary"
+									stroke-width="2.5"
+									stroke-linejoin="round"
+									stroke-linecap="round"
+								/>
+							{/if}
+							{#if showProfit}
+								<path
+									d={geo.pathFor((b) => b.profit_cents)}
+									fill="none"
+									class="stroke-done"
+									stroke-width="2.5"
+									stroke-linejoin="round"
+									stroke-linecap="round"
+								/>
+							{/if}
+
+							{#each stats.buckets as b, i}
+								{#if b.revenue_cents !== null || b.profit_cents !== null}
+									<g
+										role="button"
+										tabindex="0"
+										onmouseenter={() => (activeBucketIdx = i)}
+										onclick={() => (activeBucketIdx = i)}
+										onkeydown={(e) => e.key === 'Enter' && (activeBucketIdx = i)}
+										class="cursor-pointer"
+									>
+										<rect
+											x={geo.x(i) - 14}
+											y={geo.PAD.top}
+											width="28"
+											height={geo.plotH}
+											fill="transparent"
+										/>
+										{#if showRevenue && b.revenue_cents !== null}
+											<circle
+												cx={geo.x(i)}
+												cy={geo.y(b.revenue_cents)}
+												r={activeBucketIdx === i ? 5 : 3.5}
+												class="fill-card stroke-primary"
+												stroke-width="2"
+											/>
+										{/if}
+										{#if showProfit && b.profit_cents !== null}
+											<circle
+												cx={geo.x(i)}
+												cy={geo.y(b.profit_cents)}
+												r={activeBucketIdx === i ? 5 : 3.5}
+												class="fill-card stroke-done"
+												stroke-width="2"
+											/>
+										{/if}
+									</g>
+								{/if}
+							{/each}
+						</svg>
+					</div>
+				</section>
+
+				<!-- Top Menus -->
+				<section class="rounded-3xl border border-border bg-card p-5 shadow-sm">
+					<h2 class="font-display text-lg font-bold">Menu Terlaris · {periodMeta.label}</h2>
+					{#if stats.top_menus.length === 0}
+						<p class="mt-3 text-sm text-muted-foreground">Belum ada penjualan pada periode ini.</p>
+					{:else}
+						<div class="mt-3 overflow-x-auto">
+							<table class="w-full text-left text-sm">
+								<thead>
+									<tr class="border-b border-border text-xs font-extrabold text-muted-foreground">
+										<th class="py-2 pr-3">Menu</th>
+										<th class="py-2 pr-3">Kategori</th>
+										<th class="py-2 pr-3 text-right">Qty</th>
+										<th class="py-2 pr-3 text-right">Pendapatan</th>
+										<th class="py-2 text-right">Profit</th>
+									</tr>
+								</thead>
+								<tbody class="divide-y divide-border/60">
+									{#each stats.top_menus as tm}
+										<tr>
+											<td class="py-2.5 pr-3 font-bold">{tm.name}</td>
+											<td class="py-2.5 pr-3 text-xs text-muted-foreground">{tm.category}</td>
+											<td class="py-2.5 pr-3 text-right font-bold tabular-nums">{tm.qty}</td>
+											<td class="py-2.5 pr-3 text-right font-bold tabular-nums">{rupiah(tm.revenue_cents)}</td>
+											<td class="py-2.5 text-right font-bold text-done tabular-nums">{rupiah(tm.profit_cents)}</td>
+										</tr>
+									{/each}
+								</tbody>
+							</table>
+						</div>
+					{/if}
+				</section>
+			{/if}
+		{:catch err}
+			<div class="rounded-2xl border border-primary/30 bg-card p-4 text-sm text-primary-strong">
+				Gagal memuat analytics: {err instanceof Error ? err.message : 'Terjadi kesalahan'}
+			</div>
+		{/await}
+	</div>
+</main>
+
+{#await data.menu then mData}
+	<OpenStoreStockModal
+		open={openModal}
+		menus={mData?.items ?? []}
+		addons={mData?.addons ?? []}
+		busy={togglingStore}
+		onClose={() => (openModal = false)}
+		onUseCurrentStock={async () => {
+			await setStoreMode('open');
+			openModal = false;
+			showToast('Kedai sekarang buka dengan stok saat ini.');
+		}}
+		onGoToDailyStock={async () => {
+			await setStoreMode('open');
+			openModal = false;
+			await goto('/owner/products?tab=stock&edit=1');
+		}}
+	/>
+{/await}

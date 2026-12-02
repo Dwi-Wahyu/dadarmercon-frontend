@@ -1,0 +1,94 @@
+@import url('https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Nunito:wght@400;500;600;700;800&display=swap');
+@import 'tailwindcss';
+
+@theme {
+	--font-display: 'Fredoka', ui-rounded, system-ui, sans-serif;
+	--font-sans: 'Nunito', ui-sans-serif, system-ui, sans-serif;
+
+	--color-primary: #dc2626;
+	--color-primary-strong: #b91c1c;
+	--color-on-primary: #ffffff;
+	--color-secondary: #f87171;
+	--color-accent: #a16207;
+	--color-accent-soft: #fef3c7;
+	--color-background: #fef2f2;
+	--color-foreground: #450a0a;
+	--color-card: #ffffff;
+	--color-muted: #f0edf1;
+	--color-muted-foreground: #475569;
+	--color-border: #fecaca;
+	--color-ring: #dc2626;
+
+	--color-waiting: #a16207;
+	--color-waiting-soft: #fef3c7;
+	--color-cooking: #c2410c;
+	--color-cooking-soft: #ffedd5;
+	--color-done: #15803d;
+	--color-done-soft: #dcfce7;
+}
+
+@layer base {
+	html {
+		-webkit-tap-highlight-color: transparent;
+	}
+	body {
+		background-color: #fbe3e3;
+		color: var(--color-foreground);
+		font-family: var(--font-sans);
+		line-height: 1.5;
+		-webkit-font-smoothing: antialiased;
+	}
+	h1,
+	h2,
+	h3 {
+		font-family: var(--font-display);
+		line-height: 1.15;
+	}
+	button,
+	a,
+	label {
+		touch-action: manipulation;
+	}
+	button:not(:disabled),
+	[role='button'],
+	label[for] {
+		cursor: pointer;
+	}
+	:focus-visible {
+		outline: 3px solid var(--color-ring);
+		outline-offset: 2px;
+	}
+	@media (prefers-reduced-motion: reduce) {
+		*,
+		*::before,
+		*::after {
+			animation-duration: 0.01ms !important;
+			animation-iteration-count: 1 !important;
+			transition-duration: 0.01ms !important;
+		}
+	}
+}
+
+@utility no-scrollbar {
+	scrollbar-width: none;
+	&::-webkit-scrollbar {
+		display: none;
+	}
+}
+
+@keyframes sheet-up {
+	from {
+		transform: translateY(24px);
+		opacity: 0;
+	}
+	to {
+		transform: none;
+		opacity: 1;
+	}
+}
+
+@media print {
+	.no-print {
+		display: none !important;
+	}
+}
