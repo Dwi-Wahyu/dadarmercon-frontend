@@ -13,7 +13,7 @@ export const load: PageLoad = async ({ fetch, depends }) => {
 	}
 	return {
 		orders: apiFetch<{ items: AdminOrder[]; total: number }>(
-			'/api/admin/orders?status=waiting,cooking,cancelled&per_page=100',
+			'/api/admin/orders?status=waiting,cooking,done,cancelled&per_page=200',
 			{ auth: true, fetchFn: fetch }
 		),
 		floorPlan: apiFetch<FloorPlan[]>('/api/floor-plan', { fetchFn: fetch })

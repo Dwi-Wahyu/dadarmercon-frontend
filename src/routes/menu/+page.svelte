@@ -1,5 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { fade, fly } from 'svelte/transition';
+	import { cubicOut } from 'svelte/easing';
 	import { goto, invalidate } from '$app/navigation';
 	import {
 		ArrowLeft,
@@ -9,6 +11,7 @@
 		Plus,
 		Search,
 		ShoppingBag,
+		Star,
 		UtensilsCrossed,
 		X
 	} from 'lucide-svelte';
@@ -29,6 +32,36 @@
 	let searchTimer: number | undefined;
 	let expandedId = $state<string | null>(null);
 	let pickedAddonsByItem = $state<Record<string, string[]>>({});
+	let openedItem = $state<MenuItem | null>(null);
+
+	const reviewsRes = createAsyncResource(() => data.reviews);
+
+	const menuRatingMap = $derived.by(() => {
+		const map = new Map<string, { sum: number; count: number }>();
+		for (const r of reviewsRes.data ?? []) {
+			for (const mr of r.menu_ratings ?? []) {
+				const cur = map.get(mr.menu_id) ?? { sum: 0, count: 0 };
+				cur.sum += mr.rating;
+				cur.count += 1;
+				map.set(mr.menu_id, cur);
+			}
+		}
+		return map;
+	});
+
+	$effect(() => {
+		if (!openedItem) return;
+		const prevOverflow = document.body.style.overflow;
+		document.body.style.overflow = 'hidden';
+		const onKey = (e: KeyboardEvent) => {
+			if (e.key === 'Escape') openedItem = null;
+		};
+		document.addEventListener('keydown', onKey);
+		return () => {
+			document.removeEventListener('keydown', onKey);
+			document.body.style.overflow = prevOverflow;
+		};
+	});
 
 	$effect(() => {
 		selectedCat = data.cat ?? 'all';
@@ -296,13 +329,14 @@
 										</div>
 										<div class="flex min-w-0 flex-1 flex-col">
 											<h3 class="text-lg font-semibold">
-												<a
-													href="/menu/{item.slug}"
+												<button
+													type="button"
+													onclick={() => (openedItem = item)}
 													class="line-clamp-2 text-left after:absolute after:inset-0 after:rounded-2xl"
 													aria-label="Lihat detail {item.name}"
 												>
 													{item.name}
-												</a>
+												</button>
 											</h3>
 											{#if item.is_spicy}
 												<span class="mt-1 inline-flex items-center gap-1 text-xs font-bold text-primary">
@@ -508,3 +542,253 @@
 		</div>
 	{/if}
 </div>
+
+{#if openedItem && menuRes.data}
+	{@const item = openedItem}
+	{@const menu = menuRes.data}
+	{@const stock = computeStockHelper($cartLines, menu.items, menu.addons)}
+	{@const qty = itemCartQty(item.id)}
+	{@const soldOut = stock.out('menu', item.id)}
+	{@const left = stock.left('menu', item.id)}
+	{@const low = lowStockLabel(left)}
+	{@const atLimit = !soldOut && left <= 0}
+	{@const ratingStat = menuRatingMap.get(item.id)}
+	<div
+		transition:fade={{ duration: 200 }}
+		class="fixed inset-0 z-50 flex items-end justify-center bg-foreground/60"
+		role="presentation"
+		onclick={() => (openedItem = null)}
+	>
+		<div
+			transition:fly={{ y: 360, duration: 250, opacity: 1, easing: cubicOut }}
+			role="dialog"
+			aria-modal="true"
+			aria-labelledby="detail-title"
+			tabindex="-1"
+			onclick={(e) => e.stopPropagation()}
+			onkeydown={(e) => e.stopPropagation()}
+			class="flex max-h-[92dvh] w-full max-w-md flex-col overflow-hidden rounded-t-[28px] bg-background shadow-2xl"
+		>
+			<div class="relative shrink-0">
+				{#if item.image_url}
+					<img
+						src={item.image_url}
+						alt={item.name}
+						class="aspect-[4/3] w-full object-cover {soldOut ? 'grayscale' : ''}"
+						style="object-position: {item.image_position || '50% 50%'}"
+					/>
+				{:else}
+					<div class="grid aspect-[4/3] w-full place-items-center bg-gradient-to-br from-primary/10 to-amber-500/15 text-primary/50">
+						<UtensilsCrossed class="size-12" aria-hidden="true" />
+					</div>
+				{/if}
+				<button
+					type="button"
+					onclick={() => (openedItem = null)}
+					class="absolute top-3 right-3 grid size-11 place-items-center rounded-full bg-card text-foreground shadow-md hover:bg-background"
+					aria-label="Tutup detail menu"
+				>
+					<X class="size-5" aria-hidden="true" />
+				</button>
+				{#if item.tag}
+					<span class="absolute bottom-3 left-3 rounded-lg bg-accent-soft px-3 py-1 text-xs font-extrabold text-accent uppercase">
+						{item.tag}
+					</span>
+				{/if}
+			</div>
+
+			<div class="flex-1 overflow-y-auto px-5 pt-4 pb-4">
+				<p class="text-sm font-bold text-muted-foreground">{item.category.label}</p>
+				<div class="mt-0.5 flex items-start justify-between gap-3">
+					<h2 id="detail-title" class="text-2xl font-bold">{item.name}</h2>
+					<p class="font-display text-2xl font-bold text-primary tabular-nums">
+						{rupiah(item.price_cents)}
+					</p>
+				</div>
+				{#if soldOut}
+					<p class="mt-2 inline-block rounded-md bg-foreground/85 px-2 py-0.5 text-xs font-bold text-white">
+						Habis
+					</p>
+				{:else if low !== null}
+					<p class="mt-2 text-sm font-semibold text-waiting tabular-nums">Sisa {low} porsi</p>
+				{/if}
+				{#if ratingStat}
+					<p class="mt-2 flex items-center gap-1 text-sm font-bold tabular-nums">
+						<Star class="size-4 fill-accent text-accent" aria-hidden="true" />
+						{(ratingStat.sum / ratingStat.count).toFixed(1)}
+						<span class="font-semibold text-muted-foreground">({ratingStat.count} ulasan)</span>
+					</p>
+				{/if}
+				{#if item.is_spicy}
+					<span class="mt-2 inline-flex items-center gap-1 rounded-full bg-primary/10 px-3 py-1 text-sm font-bold text-primary-strong">
+						<Flame class="size-4" aria-hidden="true" /> Pedas
+					</span>
+				{/if}
+
+				<h3 class="mt-5 text-lg font-semibold">Deskripsi</h3>
+				<p class="mt-1 text-foreground/90">{item.detail || item.description}</p>
+
+				{#if item.ingredients && item.ingredients.length > 0}
+					<h3 class="mt-5 text-lg font-semibold">Bahan utama</h3>
+					<ul class="mt-2 flex flex-wrap gap-2">
+						{#each item.ingredients as ing (ing)}
+							<li class="rounded-full bg-card px-3 py-2 text-sm font-semibold shadow-[0_1px_0_0_var(--color-border)]">
+								{ing}
+							</li>
+						{/each}
+					</ul>
+				{/if}
+
+				{#if item.has_addons && !soldOut}
+					{@const eligibleAddons = menu.addons.filter((a) =>
+						item.eligible_addon_ids.length > 0 ? item.eligible_addon_ids.includes(a.id) : true
+					)}
+					{@const picked = pickedAddonsByItem[item.id] ?? []}
+					{@const activeAddonIds = picked.reduce<string[]>(
+						(acc, id) => (stock.room(item.id, [...acc, id]) >= 1 ? [...acc, id] : acc),
+						[]
+					)}
+					{@const extraSum = eligibleAddons
+						.filter((a) => activeAddonIds.includes(a.id))
+						.reduce((s, a) => s + a.price_cents, 0)}
+					{@const room = stock.room(item.id, activeAddonIds)}
+					{@const limited = Number.isFinite(room) && room <= 0}
+					<div class="mt-5">
+						<h3 class="mb-2 text-lg font-semibold">Pilih tambahan</h3>
+						<fieldset class="rounded-2xl bg-card p-2 shadow-[0_2px_0_0_var(--color-border)]">
+							<legend class="sr-only">Menu tambahan untuk {item.name}</legend>
+							<ul class="grid gap-2">
+								{#each eligibleAddons as a (a.id)}
+									{@const on = activeAddonIds.includes(a.id)}
+									{@const shared = Boolean(a.shared_stock_role)}
+									{@const addonLeft = stock.left('addon', a.id)}
+									{@const addonOut =
+										!on &&
+										(shared
+											? stock.room(item.id, [...activeAddonIds, a.id]) < 1
+											: addonLeft <= 0)}
+									{@const addonLow = shared ? null : lowStockLabel(addonLeft)}
+									<li>
+										<label
+											class="flex min-h-12 cursor-pointer items-center gap-3 rounded-xl border-2 px-3 transition-colors duration-150 {addonOut
+												? 'cursor-not-allowed border-border bg-muted/60 text-muted-foreground'
+												: on
+													? 'border-primary bg-primary/5'
+													: 'border-border bg-card hover:border-primary/40'}"
+										>
+											<input
+												type="checkbox"
+												checked={on}
+												disabled={addonOut}
+												onchange={() => toggleItemAddon(item.id, a.id)}
+												class="sr-only"
+											/>
+											<span
+												class="grid size-6 shrink-0 place-items-center rounded-md border-2 transition-colors {on
+													? 'border-primary bg-primary text-on-primary'
+													: 'border-border bg-card'}"
+												aria-hidden="true"
+											>
+												{#if on}
+													<Check class="size-4" strokeWidth={3} />
+												{/if}
+											</span>
+											<span class="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2">
+												<span class="font-semibold">{a.name}</span>
+												{#if addonLow !== null && !addonOut}
+													<span class="text-xs font-semibold text-waiting tabular-nums">
+														Sisa {addonLow}
+													</span>
+												{/if}
+											</span>
+											{#if addonOut}
+												<span class="rounded-md bg-foreground/85 px-2 py-0.5 text-xs font-bold text-white">
+													Habis
+												</span>
+											{:else}
+												<span class="font-display font-semibold text-primary tabular-nums">
+													+ {rupiah(a.price_cents)}
+												</span>
+											{/if}
+										</label>
+									</li>
+								{/each}
+							</ul>
+							{#if limited}
+								<p class="mt-2 px-1 text-xs font-semibold text-waiting" role="status">
+									Stok pilihan ini sudah habis di keranjangmu. Pilih kombinasi lain.
+								</p>
+							{/if}
+							<button
+								type="button"
+								disabled={limited}
+								onclick={() => addInlineAddons(item, menu.addons, activeAddonIds)}
+								class="mt-3 inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-primary px-5 font-display text-lg font-semibold text-on-primary shadow-[0_4px_0_0_var(--color-primary-strong)] transition-[transform,box-shadow,background-color] duration-150 hover:bg-primary-strong active:translate-y-[3px] active:shadow-[0_1px_0_0_var(--color-primary-strong)] disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground disabled:shadow-none"
+							>
+								Tambah ke Keranjang · <span class="tabular-nums">{rupiah(item.price_cents + extraSum)}</span>
+							</button>
+						</fieldset>
+						{#if qty > 0}
+							<p class="mt-2 text-sm font-bold text-primary" aria-live="polite">
+								{qty} porsi menu ini sudah ada di keranjang.
+							</p>
+						{/if}
+					</div>
+				{/if}
+
+				<p class="mt-5 text-sm text-muted-foreground">
+					Ada permintaan khusus seperti level pedas? Tulis di catatan pesanan saat checkout.
+				</p>
+			</div>
+
+			<div class="shrink-0 border-t border-border/70 bg-background px-5 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))]">
+				{#if soldOut}
+					<button
+						type="button"
+						onclick={() => (openedItem = null)}
+						class="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl border-2 border-foreground/10 bg-card px-5 font-display text-lg font-semibold text-foreground transition-colors hover:border-primary/40"
+					>
+						Menu ini sedang habis
+					</button>
+				{:else if item.has_addons}
+					<button
+						type="button"
+						onclick={() => (openedItem = null)}
+						class="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl border-2 border-foreground/10 bg-card px-5 font-display text-lg font-semibold text-foreground transition-colors hover:border-primary/40"
+					>
+						{qty > 0 ? 'Selesai' : 'Tutup'}
+					</button>
+				{:else if qty === 0}
+					<button
+						type="button"
+						onclick={() => handleSimpleQty(item, 1)}
+						class="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-primary px-5 font-display text-lg font-semibold text-on-primary shadow-[0_4px_0_0_var(--color-primary-strong)] transition-[transform,box-shadow,background-color] duration-150 hover:bg-primary-strong active:translate-y-[3px]"
+					>
+						Tambah ke Keranjang · <span class="tabular-nums">{rupiah(item.price_cents)}</span>
+					</button>
+				{:else}
+					<div class="flex flex-wrap items-center gap-3">
+						<QtyStepper
+							{qty}
+							name={item.name}
+							disablePlus={atLimit}
+							onChange={(n) => handleSimpleQty(item, n > qty ? Math.min(n, qty + left) : n)}
+						/>
+						<button
+							type="button"
+							onclick={() => (openedItem = null)}
+							class="inline-flex min-h-12 flex-1 items-center justify-center gap-2 rounded-xl bg-primary px-5 font-display text-lg font-semibold text-on-primary shadow-[0_4px_0_0_var(--color-primary-strong)] transition-[transform,box-shadow,background-color] duration-150 hover:bg-primary-strong active:translate-y-[3px]"
+						>
+							Selesai · <span class="tabular-nums">{rupiah(item.price_cents * qty)}</span>
+						</button>
+						{#if atLimit}
+							<p class="w-full text-xs font-semibold text-waiting" role="status">
+								Batas stok tercapai, tidak bisa menambah lagi.
+							</p>
+						{/if}
+					</div>
+				{/if}
+			</div>
+		</div>
+	</div>
+{/if}

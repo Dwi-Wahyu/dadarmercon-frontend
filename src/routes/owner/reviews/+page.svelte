@@ -1,48 +1,40 @@
 <script lang="ts">
-	import { goto, invalidate } from '$app/navigation';
-	import { CheckCircle2, EyeOff, Loader2, MessageSquareReply, Pin, Star } from 'lucide-svelte';
+	import { invalidate } from '$app/navigation';
+	import { CheckCircle2, EyeOff, MessageSquare, Pin, Star } from 'lucide-svelte';
 	import Skeleton from '$lib/components/Skeleton.svelte';
 	import { createAsyncResource } from '$lib/async.svelte';
 	import { apiFetch, ApiError } from '$lib/api';
-	import { dateTimeOf, queueLabel } from '$lib/format';
-	import { toast as globalToast } from '$lib/toast.svelte';
+	import { dateTimeOf } from '$lib/format';
+	import { toast } from '$lib/toast.svelte';
 	import type { AdminReview, ReviewStatus } from '$lib/types';
 
 	let { data } = $props();
 
-	const reviewsRes = createAsyncResource(
-		() => data.reviews,
-		() => `${data.status}|${data.rating}`
-	);
+	const reviewsRes = createAsyncResource(() => data.reviews);
 
+	type Tab = 'all' | ReviewStatus | 'menu';
+
+	const TABS: { id: Tab; label: string }[] = [
+		{ id: 'all', label: 'Semua' },
+		{ id: 'pending', label: 'Menunggu' },
+		{ id: 'published', label: 'Tayang' },
+		{ id: 'hidden', label: 'Disembunyikan' },
+		{ id: 'menu', label: 'Rating Menu' }
+	];
+
+	const STATUS: Record<ReviewStatus, { label: string; tone: string }> = {
+		pending: { label: 'Menunggu', tone: 'bg-waiting-soft text-waiting' },
+		published: { label: 'Tayang', tone: 'bg-done-soft text-done' },
+		hidden: { label: 'Disembunyikan', tone: 'bg-muted text-muted-foreground' }
+	};
+
+	const rowBtnCls =
+		'inline-flex h-11 items-center gap-2 rounded-md border border-border bg-background px-3 text-sm font-semibold text-foreground transition-colors hover:bg-muted disabled:opacity-50';
+
+	let tab = $state<Tab>('all');
 	let replyingId = $state<string | null>(null);
 	let replyText = $state('');
 	let busyId = $state<string | null>(null);
-
-	const STATUS_META: Record<ReviewStatus, { label: string; cls: string }> = {
-		pending: { label: 'Menunggu', cls: 'bg-waiting-soft text-waiting' },
-		published: { label: 'Tayang', cls: 'bg-done-soft text-done' },
-		hidden: { label: 'Disembunyikan', cls: 'bg-muted text-muted-foreground' }
-	};
-
-	function showToast(msg: string, isError = false) {
-		if (isError) globalToast.error(msg);
-		else globalToast.success(msg);
-	}
-
-	function setFilter(next: { status?: string; rating?: string }) {
-		const p = new URLSearchParams();
-		const st = next.status !== undefined ? next.status : data.status;
-		const rt = next.rating !== undefined ? next.rating : data.rating;
-		if (st) p.set('status', st);
-		if (rt) p.set('rating', rt);
-		const qs = p.toString();
-		goto(qs ? `/owner/reviews?${qs}` : '/owner/reviews', {
-			keepFocus: true,
-			noScroll: true,
-			replaceState: true
-		});
-	}
 
 	async function patchReview(
 		rev: AdminReview,
@@ -58,174 +50,207 @@
 			});
 			replyingId = null;
 			await Promise.all([invalidate('app:reviews'), invalidate('app:owner-badges')]);
-			showToast(msg);
+			toast.success(msg);
 		} catch (err) {
-			showToast(err instanceof ApiError ? err.message : 'Gagal memperbarui ulasan.', true);
+			toast.error(err instanceof ApiError ? err.message : 'Gagal memperbarui ulasan.');
 		} finally {
 			busyId = null;
 		}
 	}
 </script>
 
-<main class="flex-1 p-4 lg:p-6">
-	<div class="mx-auto flex max-w-5xl flex-col gap-5">
-		<div class="flex flex-wrap items-center justify-between gap-3">
-			<div>
-				<h1 class="font-display text-2xl font-bold">Ulasan Pelanggan</h1>
-				<p class="text-sm text-muted-foreground">Moderasi testimoni, sorot ulasan terbaik, dan balas pelanggan.</p>
-			</div>
+{#snippet starsDisplay(value: number)}
+	<span
+		class="inline-flex items-center gap-0.5"
+		role="img"
+		aria-label="{value.toFixed(1)} dari 5"
+	>
+		{#each [1, 2, 3, 4, 5] as n (n)}
+			<Star
+				class="size-4 {n <= Math.round(value) ? 'fill-accent text-accent' : 'text-border'}"
+				aria-hidden="true"
+			/>
+		{/each}
+	</span>
+{/snippet}
 
-			<div class="flex flex-wrap gap-1.5">
-				<button
-					type="button"
-					onclick={() => setFilter({ rating: '' })}
-					class="rounded-xl px-3 py-1.5 text-xs font-extrabold {!data.rating
-						? 'bg-primary text-on-primary'
-						: 'border border-border bg-card'}"
-				>
-					Semua ★
-				</button>
-				{#each [5, 4, 3, 2, 1] as star}
-					<button
-						type="button"
-						onclick={() => setFilter({ rating: String(star) })}
-						class="inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-extrabold {data.rating === String(star)
-							? 'bg-primary text-on-primary'
-							: 'border border-border bg-card'}"
-					>
-						<Star class="size-3.5 fill-amber-400 text-amber-400" />
-						{star}
-					</button>
-				{/each}
-			</div>
-		</div>
-
+<main class="flex-1 bg-background px-4 py-4 md:min-h-0 md:overflow-y-auto lg:px-6">
+	<div class="mx-auto flex w-full max-w-7xl flex-col gap-3">
 		{#if reviewsRes.loading}
 			<Skeleton variant="card" count={3} />
 		{:else if reviewsRes.error}
-			<div class="rounded-2xl border border-primary/30 bg-card p-4 text-sm text-primary-strong">
+			<div class="rounded-lg border border-primary/30 bg-card p-4 text-sm text-primary-strong">
 				Gagal memuat ulasan: {reviewsRes.error instanceof Error
 					? reviewsRes.error.message
 					: 'Terjadi kesalahan'}
 			</div>
 		{:else if reviewsRes.data}
 			{@const res = reviewsRes.data}
-			<dl class="grid grid-cols-2 gap-3 sm:grid-cols-4">
-				<div class="rounded-2xl border border-border bg-card px-4 py-3">
+			{@const list = res.items
+				.filter((r) => tab === 'all' || r.status === tab)
+				.sort((a, b) => b.created_at - a.created_at)}
+			{@const menuMap = (() => {
+				const m = new Map<string, { id: string; name: string; sum: number; count: number }>();
+				for (const r of res.items) {
+					if (r.status === 'hidden') continue;
+					for (const mr of r.menu_ratings ?? []) {
+						const cur = m.get(mr.menu_id) ?? { id: mr.menu_id, name: mr.name, sum: 0, count: 0 };
+						cur.sum += mr.rating;
+						cur.count += 1;
+						m.set(mr.menu_id, cur);
+					}
+				}
+				return Array.from(m.values())
+					.map((x) => ({ ...x, avg: x.sum / x.count }))
+					.sort((a, b) => b.avg - a.avg || b.count - a.count);
+			})()}
+
+			<dl class="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-border bg-border sm:grid-cols-4">
+				<div class="bg-card px-4 py-3">
 					<dt class="text-xs font-bold text-muted-foreground">Rating Kedai</dt>
-					<dd class="mt-0.5 flex items-center gap-1.5 font-display text-xl font-bold tabular-nums">
-						<Star class="size-4 fill-amber-400 text-amber-400" />
+					<dd class="flex items-center gap-2 font-display text-lg font-bold tabular-nums">
+						<Star class="size-4 fill-accent text-accent" aria-hidden="true" />
 						{res.total ? res.avg_rating.toFixed(1) : '–'}
 					</dd>
 				</div>
-				<div class="rounded-2xl border border-border bg-card px-4 py-3">
+				<div class="bg-card px-4 py-3">
 					<dt class="text-xs font-bold text-muted-foreground">Tayang</dt>
-					<dd class="mt-0.5 font-display text-xl font-bold text-done tabular-nums">{res.published_count}</dd>
+					<dd class="font-display text-lg font-bold text-done tabular-nums">{res.published_count}</dd>
 				</div>
-				<div class="rounded-2xl border border-border bg-card px-4 py-3">
+				<div class="bg-card px-4 py-3">
 					<dt class="text-xs font-bold text-muted-foreground">Menunggu</dt>
-					<dd class="mt-0.5 font-display text-xl font-bold text-waiting tabular-nums">{res.pending_count}</dd>
+					<dd class="font-display text-lg font-bold text-waiting tabular-nums">{res.pending_count}</dd>
 				</div>
-				<div class="rounded-2xl border border-border bg-card px-4 py-3">
+				<div class="bg-card px-4 py-3">
 					<dt class="text-xs font-bold text-muted-foreground">Disembunyikan</dt>
-					<dd class="mt-0.5 font-display text-xl font-bold tabular-nums">{res.hidden_count}</dd>
+					<dd class="font-display text-lg font-bold tabular-nums">{res.hidden_count}</dd>
 				</div>
 			</dl>
 
-			<div class="inline-flex w-fit rounded-xl border border-border bg-card p-1">
-				{#each [
-					{ id: '', label: 'Semua' },
-					{ id: 'pending', label: 'Menunggu' },
-					{ id: 'published', label: 'Tayang' },
-					{ id: 'hidden', label: 'Disembunyikan' }
-				] as stTab}
+			<div
+				role="tablist"
+				aria-label="Filter testimoni"
+				class="no-scrollbar flex w-full gap-0.5 overflow-x-auto rounded-lg bg-card p-0.5 ring-1 ring-border sm:w-fit"
+			>
+				{#each TABS as t (t.id)}
 					<button
 						type="button"
-						onclick={() => setFilter({ status: stTab.id })}
-						class="rounded-lg px-3.5 py-1.5 text-xs font-extrabold {data.status === stTab.id
+						role="tab"
+						aria-selected={tab === t.id}
+						onclick={() => (tab = t.id)}
+						class="min-h-11 shrink-0 rounded-md px-4 font-display text-sm font-semibold whitespace-nowrap transition-colors {tab ===
+						t.id
 							? 'bg-primary text-on-primary'
-							: 'text-muted-foreground'}"
+							: 'text-foreground hover:bg-primary/10'}"
 					>
-						{stTab.label}
+						{t.label}
 					</button>
 				{/each}
 			</div>
 
-			{#if res.items.length === 0}
-				<p class="rounded-2xl border border-border bg-card p-8 text-center text-sm text-muted-foreground">
-					Belum ada ulasan pada filter ini.
-				</p>
+			{#if tab === 'menu'}
+				{#if menuMap.length === 0}
+					<div class="grid place-items-center gap-2 rounded-xl border border-dashed border-border px-4 py-14 text-center text-muted-foreground">
+						<MessageSquare class="size-8" aria-hidden="true" />
+						<p class="font-display text-base font-bold">Belum ada rating menu</p>
+					</div>
+				{:else}
+					<ul class="divide-y divide-border overflow-hidden rounded-lg border border-border bg-card">
+						{#each menuMap as m (m.id)}
+							<li class="flex items-center gap-3 px-4 py-3">
+								<p class="min-w-0 flex-1 truncate font-display text-base font-bold">{m.name}</p>
+								{@render starsDisplay(m.avg)}
+								<span class="w-24 shrink-0 text-right text-sm font-bold tabular-nums">
+									{m.avg.toFixed(1)}
+									<span class="font-semibold text-muted-foreground">({m.count})</span>
+								</span>
+							</li>
+						{/each}
+					</ul>
+				{/if}
+			{:else if list.length === 0}
+				<div class="grid place-items-center gap-2 rounded-xl border border-dashed border-border px-4 py-14 text-center text-muted-foreground">
+					<MessageSquare class="size-8" aria-hidden="true" />
+					<p class="font-display text-base font-bold">Belum ada testimoni</p>
+				</div>
 			{:else}
-				<div class="flex flex-col gap-3">
-					{#each res.items as rev}
-						{@const st = STATUS_META[rev.status ?? 'pending']}
-						<article class="flex flex-col gap-2.5 rounded-2xl border border-border bg-card p-4 shadow-sm">
-							<div class="flex flex-wrap items-center justify-between gap-2">
-								<div class="flex items-center gap-2">
-									<span class="font-bold">{rev.customer_name}</span>
-									<span class="inline-flex items-center gap-0.5 text-amber-500">
-										{#each Array(rev.rating) as _}
-											<Star class="size-3.5 fill-current" />
-										{/each}
-									</span>
-									{#if rev.featured}
-										<Pin class="size-3.5 text-primary" />
+				<ul class="divide-y divide-border overflow-hidden rounded-lg border border-border bg-card">
+					{#each list as r (r.id)}
+						{@const st = STATUS[r.status ?? 'pending']}
+						<li class="flex flex-col gap-2 px-4 py-4">
+							<div class="flex items-center justify-between gap-3">
+								<div class="flex min-w-0 items-center gap-3">
+									<span class="truncate font-display text-base font-bold">{r.customer_name}</span>
+									{@render starsDisplay(r.rating)}
+									{#if r.featured}
+										<Pin class="size-4 shrink-0 text-primary" aria-label="Disorot" />
 									{/if}
 								</div>
-								<div class="flex items-center gap-2">
-									<span class="text-xs text-muted-foreground">
-										#{queueLabel(rev.queue_number)} · {dateTimeOf(rev.created_at)}
-									</span>
-									<span class="inline-flex shrink-0 items-center whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-bold {st.cls}">
-										{st.label}
-									</span>
-								</div>
+								<span class="shrink-0 rounded-md px-2 py-0.5 text-xs font-extrabold {st.tone}">
+									{st.label}
+								</span>
 							</div>
 
-							{#if rev.comment}
-								<p class="text-sm text-foreground">"{rev.comment}"</p>
+							<p class="text-xs font-semibold text-muted-foreground tabular-nums">
+								{dateTimeOf(r.created_at)}
+							</p>
+
+							{#if r.comment}
+								<p class="text-sm">{r.comment}</p>
 							{:else}
-								<p class="text-xs text-muted-foreground">Tanpa komentar</p>
+								<p class="text-sm text-muted-foreground">Tanpa komentar</p>
 							{/if}
 
-							{#if rev.menu_ratings && rev.menu_ratings.length > 0}
-								<div class="flex flex-wrap gap-1.5">
-									{#each rev.menu_ratings as mr}
-										<span class="inline-flex shrink-0 items-center whitespace-nowrap rounded-lg bg-background px-2.5 py-1 text-xs font-semibold ring-1 ring-border">
-											{mr.name}: {mr.rating}★
-										</span>
+							{#if r.menu_ratings && r.menu_ratings.length > 0}
+								<ul class="flex flex-wrap gap-2">
+									{#each r.menu_ratings as m (m.menu_id)}
+										<li class="inline-flex items-center gap-1 rounded-md bg-background px-2 py-1 text-xs font-bold tabular-nums">
+											{m.name}
+											<Star class="size-3 fill-accent text-accent" aria-hidden="true" />
+											{m.rating}
+										</li>
 									{/each}
-								</div>
+								</ul>
 							{/if}
 
-							{#if rev.reply}
-								<div class="rounded-xl bg-amber-50/70 px-3 py-2 text-xs">
-									<span class="font-bold text-amber-900">Balasan kedai:</span>
-									<span> {rev.reply}</span>
-								</div>
+							{#if r.reply && replyingId !== r.id}
+								<p class="rounded-lg bg-accent-soft px-3 py-2 text-sm">
+									<span class="font-bold text-accent">Balasan: </span>
+									{r.reply}
+								</p>
 							{/if}
 
-							{#if replyingId === rev.id}
-								<div class="mt-1 flex flex-col gap-2">
+							{#if replyingId === r.id}
+								<div class="flex flex-col gap-2">
+									<label for="reply-{r.id}" class="sr-only">
+										Balasan untuk {r.customer_name}
+									</label>
 									<textarea
+										id="reply-{r.id}"
 										rows="2"
+										maxlength="240"
 										bind:value={replyText}
-										placeholder="Tulis balasan singkat untuk pelanggan..."
-										class="w-full rounded-xl border border-border bg-background px-3 py-2 text-sm"
+										placeholder="Tulis balasan singkat"
+										class="w-full rounded-md border-2 border-border bg-card px-4 py-3 text-base text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
 									></textarea>
 									<div class="flex justify-end gap-2">
 										<button
 											type="button"
 											onclick={() => (replyingId = null)}
-											class="h-9 rounded-xl border border-border px-3 text-xs font-bold"
+											class={rowBtnCls}
 										>
 											Batal
 										</button>
 										<button
 											type="button"
-											disabled={busyId === rev.id || !replyText.trim()}
-											onclick={() => patchReview(rev, { reply: replyText.trim() }, 'Balasan disimpan.')}
-											class="h-9 rounded-xl bg-primary px-4 text-xs font-bold text-on-primary disabled:opacity-50"
+											disabled={busyId === r.id}
+											onclick={() =>
+												patchReview(
+													r,
+													{ reply: replyText.trim() || '' },
+													'Balasan disimpan.'
+												)}
+											class="inline-flex h-11 items-center rounded-md bg-primary px-4 text-sm font-semibold text-on-primary hover:bg-primary-strong disabled:opacity-50"
 										>
 											Simpan Balasan
 										</button>
@@ -233,60 +258,75 @@
 								</div>
 							{/if}
 
-							<div class="flex flex-wrap items-center gap-2 border-t border-border/60 pt-2.5">
-								{#if rev.status !== 'published'}
+							<div class="flex flex-wrap items-center gap-2 pt-1">
+								{#if r.status !== 'published'}
 									<button
 										type="button"
-										disabled={busyId === rev.id}
-										onclick={() =>
-											patchReview(rev, { status: 'published' }, 'Testimoni ditayangkan di halaman pelanggan.')}
-										class="inline-flex h-9 items-center gap-1.5 rounded-xl bg-done px-3 text-xs font-bold text-white"
-									>
-										<CheckCircle2 class="size-3.5" /> Tayangkan
-									</button>
-								{/if}
-								{#if rev.status !== 'hidden'}
-									<button
-										type="button"
-										disabled={busyId === rev.id}
-										onclick={() =>
-											patchReview(rev, { status: 'hidden', featured: false }, 'Testimoni disembunyikan.')}
-										class="inline-flex h-9 items-center gap-1.5 rounded-xl border border-border px-3 text-xs font-bold"
-									>
-										<EyeOff class="size-3.5" /> Sembunyikan
-									</button>
-								{/if}
-								{#if rev.status === 'published'}
-									<button
-										type="button"
-										disabled={busyId === rev.id}
+										disabled={busyId === r.id}
 										onclick={() =>
 											patchReview(
-												rev,
-												{ featured: !rev.featured },
-												rev.featured ? 'Sorotan dilepas.' : 'Testimoni disorot di halaman pelanggan.'
+												r,
+												{ status: 'published' },
+												'Testimoni ditayangkan di halaman pelanggan.'
 											)}
-										class="inline-flex h-9 items-center gap-1.5 rounded-xl border px-3 text-xs font-bold {rev.featured
-											? 'border-primary bg-primary/10 text-primary'
-											: 'border-border'}"
+										class="inline-flex h-11 items-center gap-2 rounded-md bg-done px-3 text-sm font-semibold text-white hover:bg-[#166534] disabled:opacity-50"
 									>
-										<Pin class="size-3.5" /> {rev.featured ? 'Disorot' : 'Sorot'}
+										<CheckCircle2 class="size-4" aria-hidden="true" />
+										Tayangkan
 									</button>
 								{/if}
-								<button
-									type="button"
-									onclick={() => {
-										replyingId = rev.id;
-										replyText = rev.reply ?? '';
-									}}
-									class="inline-flex h-9 items-center gap-1.5 rounded-xl border border-border px-3 text-xs font-bold"
-								>
-									<MessageSquareReply class="size-3.5" /> {rev.reply ? 'Edit Balasan' : 'Balas'}
-								</button>
+								{#if r.status !== 'hidden'}
+									<button
+										type="button"
+										disabled={busyId === r.id}
+										onclick={() =>
+											patchReview(
+												r,
+												{ status: 'hidden', featured: false },
+												'Testimoni disembunyikan.'
+											)}
+										class={rowBtnCls}
+									>
+										<EyeOff class="size-4" aria-hidden="true" />
+										Sembunyikan
+									</button>
+								{/if}
+								{#if r.status === 'published'}
+									<button
+										type="button"
+										disabled={busyId === r.id}
+										aria-pressed={Boolean(r.featured)}
+										onclick={() =>
+											patchReview(
+												r,
+												{ featured: !r.featured },
+												r.featured
+													? 'Sorotan dilepas.'
+													: 'Testimoni disorot di halaman pelanggan.'
+											)}
+										class="{rowBtnCls} {r.featured ? 'border-primary/50 text-primary' : ''}"
+									>
+										<Pin class="size-4" aria-hidden="true" />
+										{r.featured ? 'Lepas Sorotan' : 'Sorot'}
+									</button>
+								{/if}
+								{#if replyingId !== r.id}
+									<button
+										type="button"
+										onclick={() => {
+											replyingId = r.id;
+											replyText = r.reply ?? '';
+										}}
+										class={rowBtnCls}
+									>
+										<MessageSquare class="size-4" aria-hidden="true" />
+										{r.reply ? 'Ubah Balasan' : 'Balas'}
+									</button>
+								{/if}
 							</div>
-						</article>
+						</li>
 					{/each}
-				</div>
+				</ul>
 			{/if}
 		{/if}
 	</div>

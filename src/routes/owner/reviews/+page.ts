@@ -13,19 +13,10 @@ export interface AdminReviewsResponse {
 	distribution: Record<string, number>;
 }
 
-export const load: PageLoad = async ({ fetch, url, depends }) => {
+export const load: PageLoad = async ({ fetch, depends }) => {
 	depends('app:reviews');
-	const rating = url.searchParams.get('rating') || '';
-	const status = url.searchParams.get('status') || '';
-	const params = new URLSearchParams();
-	if (rating) params.set('rating', rating);
-	if (status) params.set('status', status);
-	const qs = params.toString() ? `?${params.toString()}` : '';
-
 	if (!browser) {
 		return {
-			rating,
-			status,
 			reviews: Promise.resolve({
 				items: [] as AdminReview[],
 				total: 0,
@@ -39,9 +30,7 @@ export const load: PageLoad = async ({ fetch, url, depends }) => {
 	}
 
 	return {
-		rating,
-		status,
-		reviews: apiFetch<AdminReviewsResponse>(`/api/admin/reviews${qs}`, {
+		reviews: apiFetch<AdminReviewsResponse>('/api/admin/reviews?per_page=200', {
 			auth: true,
 			fetchFn: fetch
 		})
