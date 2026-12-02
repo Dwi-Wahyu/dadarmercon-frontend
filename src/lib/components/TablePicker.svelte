@@ -1,116 +1,226 @@
 <script lang="ts">
 	import type { FloorPlan } from '$lib/types';
 	import FloorPlanSvg from './FloorPlan.svelte';
-	import { tableLabel } from '$lib/format';
-	import { MapPin, X } from 'lucide-svelte';
+	import { exitLandscape, isPortrait } from '$lib/landscape';
+	import { Check, ChevronRight, MapPin, X } from 'lucide-svelte';
 
 	let {
 		floors,
 		value = '',
-		onChange
+		onChange,
+		id = 'meja',
+		invalid = false,
+		open = $bindable(false),
+		onOpenClick
 	}: {
 		floors: FloorPlan[];
 		value: string;
 		onChange: (tableId: string) => void;
+		id?: string;
+		invalid?: boolean;
+		open?: boolean;
+		onOpenClick?: () => void;
 	} = $props();
 
-	let openModal = $state(false);
-	let activeFloorId = $state(1);
+	let activeFloorId = $state(2);
+	let pickedFloor = $state<number | null>(null);
+	let pickedNum = $state<number | null>(null);
+
+	function parseVal(v: string): { floor: number; n: number } | null {
+		const m = /^(\d+)-(\d+)$/.exec(v.trim());
+		if (!m) return null;
+		return { floor: Number(m[1]), n: Number(m[2]) };
+	}
+
+	const parsedValue = $derived(parseVal(value));
+	const activeFloor = $derived(floors.find((f) => f.id === activeFloorId) ?? floors[0]);
 
 	$effect(() => {
-		if (value.startsWith('2-')) activeFloorId = 2;
-		else if (value.startsWith('1-')) activeFloorId = 1;
+		if (open) {
+			const p = parseVal(value);
+			activeFloorId = p?.floor ?? 2;
+			pickedFloor = p?.floor ?? null;
+			pickedNum = p?.n ?? null;
+		}
 	});
 
-	let activeFloor = $derived(floors.find((f) => f.id === activeFloorId) ?? floors[0]);
-	let selectedNum = $derived(
-		value && value.startsWith(`${activeFloorId}-`) ? Number(value.split('-')[1]) : null
-	);
+	$effect(() => {
+		if (!open) return;
+		const prevOverflow = document.body.style.overflow;
+		document.body.style.overflow = 'hidden';
+		const onKey = (e: KeyboardEvent) => {
+			if (e.key === 'Escape') close();
+		};
+		document.addEventListener('keydown', onKey);
+		return () => {
+			document.removeEventListener('keydown', onKey);
+			document.body.style.overflow = prevOverflow;
+			exitLandscape();
+		};
+	});
 
-	function selectTable(num: number) {
-		onChange(`${activeFloorId}-${num}`);
-		openModal = false;
+	function handleTriggerClick() {
+		if (onOpenClick) {
+			onOpenClick();
+		} else {
+			open = true;
+		}
+	}
+
+	function close() {
+		open = false;
+	}
+
+	function confirmSelection() {
+		if (pickedFloor !== null && pickedNum !== null) {
+			onChange(`${pickedFloor}-${pickedNum}`);
+			open = false;
+		}
 	}
 </script>
 
-<div class="flex flex-col gap-2">
-	<button
-		type="button"
-		onclick={() => (openModal = true)}
-		class="flex min-h-12 w-full items-center justify-between gap-3 rounded-xl border-2 border-border bg-card px-4 text-left transition-colors hover:border-primary/50"
+<button
+	{id}
+	type="button"
+	onclick={handleTriggerClick}
+	aria-invalid={invalid}
+	aria-describedby="{id}-msg"
+	class="flex min-h-14 w-full items-center gap-3 rounded-xl border-2 bg-card px-3 text-left transition-colors duration-150 hover:border-primary/50 {invalid
+		? 'border-[#DC2626]'
+		: value
+			? 'border-primary'
+			: 'border-border'}"
+>
+	<span
+		class="grid size-10 shrink-0 place-items-center rounded-lg {value
+			? 'bg-primary text-on-primary'
+			: 'bg-primary/10 text-primary'}"
 	>
-		<span class="flex items-center gap-2">
-			<MapPin class="size-4 text-primary" />
-			<span class="font-semibold {value ? 'text-foreground' : 'text-muted-foreground'}">
-				{value ? tableLabel(value) : 'Pilih meja di denah kantin'}
+		<MapPin class="size-5" aria-hidden="true" />
+	</span>
+	<span class="min-w-0 flex-1">
+		{#if value}
+			<span class="block font-display text-lg font-semibold">
+				{parsedValue ? `Lantai ${parsedValue.floor} · Meja ${parsedValue.n}` : `Meja ${value}`}
 			</span>
-		</span>
-		<span class="rounded-lg bg-primary/10 px-2.5 py-1 text-xs font-bold text-primary">
-			{value ? 'Ganti' : 'Buka Denah'}
-		</span>
-	</button>
-</div>
+		{:else}
+			<span class="block font-semibold text-muted-foreground">Pilih meja di denah</span>
+		{/if}
+	</span>
+	<span class="inline-flex shrink-0 items-center gap-0.5 text-sm font-bold text-primary">
+		{value ? 'Ganti' : 'Buka denah'}
+		<ChevronRight class="size-4" aria-hidden="true" />
+	</span>
+</button>
 
-{#if openModal && activeFloor}
+{#if open && activeFloor}
 	<div
-		class="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-4"
+		style={$isPortrait
+			? 'position: fixed; top: 0; left: 100%; width: 100dvh; height: 100dvw; transform: rotate(90deg); transform-origin: top left;'
+			: 'position: fixed; inset: 0;'}
+		class="z-[60] flex bg-background"
 		role="dialog"
 		aria-modal="true"
-		aria-label="Pilih Meja di Denah Kantin"
+		aria-labelledby="picker-title"
 	>
-		<div
-			class="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-t-3xl bg-card shadow-2xl sm:rounded-3xl"
+		<div class="relative min-w-0 flex-1 p-2">
+			{#key activeFloor.id}
+				<FloorPlanSvg
+					floor={activeFloor}
+					selected={pickedFloor === activeFloor.id ? pickedNum : null}
+					onSelect={(n) => {
+						pickedFloor = activeFloor.id;
+						pickedNum = n;
+					}}
+				/>
+			{/key}
+		</div>
+
+		<aside
+			class="flex w-56 shrink-0 flex-col gap-3 overflow-y-auto border-l border-border bg-card p-4 pb-[max(1rem,env(safe-area-inset-bottom))] lg:w-64"
 		>
-			<div class="flex items-center justify-between border-b border-border px-4 py-3">
+			<div class="flex items-start justify-between gap-2">
 				<div>
-					<h2 class="font-display text-lg font-bold">Pilih Meja Kantin</h2>
-					<p class="text-xs text-muted-foreground">Ketuk nomor meja tempat kamu duduk</p>
+					<h2 id="picker-title" class="text-xl font-bold">Pilih Meja</h2>
+					<p class="text-sm text-muted-foreground">Ketuk nomor meja di denah.</p>
 				</div>
 				<button
 					type="button"
-					onclick={() => (openModal = false)}
-					class="grid size-10 place-items-center rounded-xl hover:bg-muted"
+					onclick={close}
+					class="grid size-11 shrink-0 place-items-center rounded-xl hover:bg-primary/10"
 					aria-label="Tutup denah"
 				>
-					<X class="size-5" />
+					<X class="size-5" aria-hidden="true" />
 				</button>
 			</div>
 
-			<div class="flex gap-2 border-b border-border bg-background px-4 py-2">
-				{#each floors as fl}
+			<div
+				class="grid grid-cols-2 gap-1 rounded-2xl bg-background p-1"
+				role="tablist"
+				aria-label="Pilih lantai"
+			>
+				{#each floors as f (f.id)}
 					<button
 						type="button"
-						onclick={() => (activeFloorId = fl.id)}
-						class="rounded-xl px-4 py-1.5 text-sm font-bold transition-colors {activeFloorId ===
-						fl.id
-							? 'bg-primary text-on-primary'
-							: 'bg-card text-foreground ring-1 ring-border'}"
+						role="tab"
+						aria-selected={activeFloorId === f.id}
+						onclick={() => (activeFloorId = f.id)}
+						class="min-h-11 rounded-xl px-2 font-display font-semibold whitespace-nowrap transition-colors {activeFloorId ===
+						f.id
+							? 'bg-foreground text-white'
+							: 'text-foreground hover:bg-primary/10'}"
 					>
-						{fl.label}
+						{f.label}
 					</button>
 				{/each}
 			</div>
 
-			<div class="flex-1 overflow-auto bg-[#fbf7f6] p-3">
-				<div class="mx-auto aspect-[4/3] w-full max-w-xl">
-					<FloorPlanSvg floor={activeFloor} selected={selectedNum} onSelect={selectTable} />
-				</div>
+			<div
+				class="rounded-2xl p-3 {pickedFloor !== null && pickedNum !== null
+					? 'bg-primary text-on-primary'
+					: 'border-2 border-dashed border-border'}"
+				aria-live="polite"
+			>
+				<p
+					class="text-xs font-bold {pickedFloor !== null && pickedNum !== null
+						? 'text-on-primary/80'
+						: 'text-muted-foreground'}"
+				>
+					Meja dipilih
+				</p>
+				{#if pickedFloor !== null && pickedNum !== null}
+					<p class="font-display text-2xl leading-tight font-bold">
+						Lt {pickedFloor} · Meja {pickedNum}
+					</p>
+				{:else}
+					<p class="font-display text-lg font-semibold text-muted-foreground">Belum ada</p>
+				{/if}
 			</div>
 
-			<div class="flex flex-wrap gap-1.5 border-t border-border bg-card px-4 py-3">
-				{#each activeFloor.tables as t}
-					{@const isSel = selectedNum === t.n}
-					<button
-						type="button"
-						onclick={() => selectTable(t.n)}
-						class="h-8 min-w-9 rounded-lg px-2 text-xs font-extrabold transition-colors {isSel
-							? 'bg-primary text-on-primary'
-							: 'bg-background text-foreground ring-1 ring-border hover:border-primary'}"
-					>
-						{t.n}
-					</button>
-				{/each}
-			</div>
-		</div>
+			<ul class="space-y-2 text-xs font-semibold text-muted-foreground [@media(max-height:400px)]:hidden">
+				<li class="flex items-center gap-2">
+					<span class="h-3 w-5 rounded-sm border border-foreground bg-white" aria-hidden="true"></span>
+					Meja
+				</li>
+				<li class="flex items-center gap-2">
+					<span class="h-3 w-5 rounded-sm bg-primary" aria-hidden="true"></span>
+					Meja dipilih
+				</li>
+				<li class="flex items-center gap-2">
+					<MapPin class="size-4 text-primary" aria-hidden="true" />
+					Stan Dadar Mercon di Lantai 2
+				</li>
+			</ul>
+
+			<button
+				type="button"
+				disabled={pickedFloor === null || pickedNum === null}
+				onclick={confirmSelection}
+				class="mt-auto inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-primary px-5 font-display text-lg font-semibold text-on-primary shadow-[0_4px_0_0_var(--color-primary-strong)] transition-[transform,box-shadow,background-color] duration-150 hover:bg-primary-strong active:translate-y-[3px] active:shadow-[0_1px_0_0_var(--color-primary-strong)] disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground disabled:shadow-none"
+			>
+				<Check class="size-5" strokeWidth={3} aria-hidden="true" />
+				Pilih Meja Ini
+			</button>
+		</aside>
 	</div>
 {/if}

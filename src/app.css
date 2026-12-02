@@ -30,6 +30,7 @@
 @layer base {
 	html {
 		-webkit-tap-highlight-color: transparent;
+		overflow-x: clip;
 	}
 	body {
 		background-color: #fbe3e3;
@@ -37,6 +38,7 @@
 		font-family: var(--font-sans);
 		line-height: 1.5;
 		-webkit-font-smoothing: antialiased;
+		overflow-x: clip;
 	}
 	h1,
 	h2,

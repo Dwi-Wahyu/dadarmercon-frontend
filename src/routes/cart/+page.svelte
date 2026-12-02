@@ -1,13 +1,15 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { fade, scale } from 'svelte/transition';
 	import { goto, invalidateAll } from '$app/navigation';
-	import { AlertCircle, ArrowLeft, Loader2, ShoppingBag, Trash2 } from 'lucide-svelte';
+	import { AlertCircle, ArrowLeft, Loader2, ShoppingBag, Smartphone, Trash2 } from 'lucide-svelte';
 	import QtyStepper from '$lib/components/QtyStepper.svelte';
 	import TablePicker from '$lib/components/TablePicker.svelte';
 	import Skeleton from '$lib/components/Skeleton.svelte';
 	import { apiFetch, ApiError } from '$lib/api';
 	import { rupiah } from '$lib/format';
 	import { syncGuestOrderById } from '$lib/guest';
+	import { enterLandscape } from '$lib/landscape';
 	import { computeStockHelper, validateLinesStock } from '$lib/stock';
 	import {
 		cartLines,
@@ -25,6 +27,18 @@
 
 	let submitting = $state(false);
 	let errorMsg = $state('');
+	let pickerOpen = $state(false);
+	let rotateAlert = $state(false);
+
+	function openPicker() {
+		if (rotateAlert) return;
+		enterLandscape();
+		rotateAlert = true;
+		window.setTimeout(() => {
+			rotateAlert = false;
+			pickerOpen = true;
+		}, 1600);
+	}
 
 	onMount(() => {
 		const unsub = wsClient.subscribe((msg) => {
@@ -112,7 +126,7 @@
 	}
 </script>
 
-<div class="mx-auto flex min-h-dvh max-w-md flex-col bg-background shadow-[0_0_0_1px_var(--color-border)]">
+<div class="mx-auto flex min-h-dvh w-full max-w-md flex-col overflow-x-clip bg-background shadow-[0_0_0_1px_var(--color-border)]">
 	<header class="sticky top-0 z-20 flex h-16 items-center gap-2 border-b border-border/70 bg-background/95 px-3 backdrop-blur">
 		<a
 			href="/menu"
@@ -252,6 +266,8 @@
 									<TablePicker
 										{floors}
 										value={$draftOrder.tableId}
+										bind:open={pickerOpen}
+										onOpenClick={openPicker}
 										onChange={(tid) =>
 											draftOrder.update((d) => ({ ...d, tableId: tid }))}
 									/>
@@ -263,6 +279,22 @@
 										class="min-h-12 w-full rounded-xl border-2 border-border bg-background px-4 text-base"
 									/>
 								{/await}
+							</div>
+						{/if}
+
+						{#if rotateAlert}
+							<div
+								transition:fade={{ duration: 200 }}
+								class="fixed inset-0 z-50 grid place-items-center bg-black/75 p-4 backdrop-blur-[2px]"
+								role="alert"
+							>
+								<p
+									transition:scale={{ start: 0.9, duration: 220 }}
+									class="flex max-w-xs flex-col items-center gap-3 rounded-2xl bg-foreground px-6 py-5 text-center text-base font-semibold text-white shadow-xl"
+								>
+									<Smartphone class="size-8 shrink-0 -rotate-90" aria-hidden="true" />
+									Layar HP akan miring ke mode landscape
+								</p>
 							</div>
 						{/if}
 

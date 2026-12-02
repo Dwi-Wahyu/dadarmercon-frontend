@@ -43,7 +43,7 @@
 	const DAY_ORDER = [1, 2, 3, 4, 5, 6, 0];
 </script>
 
-<div class="mx-auto flex min-h-dvh max-w-md flex-col bg-background shadow-[0_0_0_1px_var(--color-border)]">
+<div class="mx-auto flex min-h-dvh w-full max-w-md flex-col overflow-x-clip bg-background shadow-[0_0_0_1px_var(--color-border)]">
 	<header class="flex h-16 items-center justify-between px-4">
 		<a href="/" aria-label="Beranda">
 			<Logo />
