@@ -29,6 +29,7 @@
 	import { apiFetch, ApiError } from '$lib/api';
 	import { dateTimeOf, queueLabel, rupiah, tableLabel } from '$lib/format';
 	import { computeStockHelper, lowStockLabel, validateLinesStock } from '$lib/stock';
+	import { toast } from '$lib/toast.svelte';
 	import { wsClient } from '$lib/ws';
 	import type { Addon, AdminMenuItem, Order, PayMethod } from '$lib/types';
 
@@ -207,9 +208,12 @@
 			resetOrderForm();
 			receiptPrinted = false;
 			receiptOrder = ord;
+			toast.success(`Pesanan #${queueLabel(ord.queue_number)} (${ord.customer_name}) masuk ke dapur.`);
 			await Promise.all([invalidate('app:pos-menu'), invalidate('app:owner-badges')]);
 		} catch (err) {
-			errorMsg = err instanceof ApiError ? err.message : 'Gagal membuat pesanan POS.';
+			const msg = err instanceof ApiError ? err.message : 'Gagal membuat pesanan POS.';
+			errorMsg = msg;
+			toast.error(msg);
 		} finally {
 			submitting = false;
 		}

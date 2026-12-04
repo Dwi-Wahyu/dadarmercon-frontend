@@ -3,12 +3,18 @@
 	import { goto, invalidate } from '$app/navigation';
 	import { page } from '$app/state';
 	import {
+		AlertTriangle,
+		Archive,
+		ArchiveRestore,
+		Calendar,
 		ImagePlus,
 		Loader2,
 		Lock,
 		Minus,
 		Pencil,
 		Plus,
+		ReceiptText,
+		RotateCcw,
 		Search,
 		Tags,
 		Trash2,
@@ -19,7 +25,7 @@
 	import Skeleton from '$lib/components/Skeleton.svelte';
 	import { createAsyncResource } from '$lib/async.svelte';
 	import { apiFetch, ApiError, uploadFileToPresignedUrl } from '$lib/api';
-	import { rupiah } from '$lib/format';
+	import { dateTimeOf, rupiah } from '$lib/format';
 	import { prepareUploadImage, UPLOAD_RULES, validateUploadFile } from '$lib/image';
 	import { isItemTracked, LOW_STOCK } from '$lib/stock';
 	import { toast as globalToast } from '$lib/toast.svelte';
@@ -33,6 +39,13 @@
 		() => Promise.all([data.menu, data.categories]),
 		() => `${data.tab}|${data.cat}`
 	);
+	const configRes = createAsyncResource(() => data.config);
+	const dailyPurchasesRes = createAsyncResource(() => data.dailyPurchases);
+
+	function todayYmd(): string {
+		const d = new Date();
+		return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+	}
 
 	type Tab = 'stock' | 'menu' | 'addon';
 	let tab = $state<Tab>('stock');
@@ -45,6 +58,18 @@
 	let editingStock = $state(false);
 	let stockDraft = $state<Record<string, string>>({});
 	let trackPickerOpen = $state(false);
+	let purchaseDate = $state(todayYmd());
+	let purchaseCostDigits = $state('');
+	let purchaseNotes = $state('');
+
+	let profitMode = $derived(configRes.data?.profit_mode ?? 'COGS');
+
+	$effect(() => {
+		const td = dailyPurchasesRes.data?.today_date;
+		if (td && !editingStock) {
+			purchaseDate = td;
+		}
+	});
 
 	// Category modal
 	let manageCats = $state(false);
@@ -52,6 +77,12 @@
 	let cLabel = $state('');
 	let cSlug = $state('');
 	let cOrder = $state(10);
+
+	// Menu delete & archive/restore modals
+	let archivedMenuModal = $state(false);
+	let deleteMenuTarget = $state<AdminMenuItem | null>(null);
+	let deleteMenuMode = $state<'soft' | 'permanent'>('soft');
+	let permanentDeleteTarget = $state<AdminMenuItem | null>(null);
 
 	// Menu modal
 	let menuModal = $state(false);
@@ -129,6 +160,9 @@
 	function exitStockEdit() {
 		editingStock = false;
 		stockDraft = {};
+		purchaseCostDigits = '';
+		purchaseNotes = '';
+		purchaseDate = dailyPurchasesRes.data?.today_date || todayYmd();
 		if (page.url.searchParams.has('edit')) {
 			const u = new URL(page.url);
 			u.searchParams.delete('edit');
@@ -179,7 +213,19 @@
 			}
 		}
 
-		if (entries.length === 0) {
+		const isDailyPurchase = profitMode === 'DAILY_PURCHASE';
+		if (isDailyPurchase) {
+			if (!purchaseDate) {
+				showError('Tanggal pembukuan belanja modal wajib diisi.');
+				return;
+			}
+			if (purchaseCostDigits.trim() === '' || !Number.isFinite(Number(purchaseCostDigits)) || Number(purchaseCostDigits) < 0) {
+				showError('Total Biaya Modal Belanja (Rp) wajib diisi pada mode Belanja Harian.');
+				return;
+			}
+		}
+
+		if (!isDailyPurchase && entries.length === 0) {
 			exitStockEdit();
 			showToast('Stok harian dikunci.');
 			return;
@@ -190,15 +236,45 @@
 			await apiFetch('/api/admin/stock', {
 				method: 'PATCH',
 				auth: true,
-				body: JSON.stringify({ entries })
+				body: JSON.stringify({
+					entries,
+					...(isDailyPurchase
+						? {
+								purchase_date: purchaseDate,
+								purchase_cost_cents: Math.floor(Number(purchaseCostDigits)),
+								purchase_notes: purchaseNotes.trim()
+							}
+						: {})
+				})
 			});
-			await invalidate('app:admin-menu');
+			await Promise.all([
+				invalidate('app:admin-menu'),
+				...(isDailyPurchase ? [invalidate('app:daily-purchases'), invalidate('app:analytics')] : [])
+			]);
 			exitStockEdit();
-			showToast('Stok harian disimpan dan dikunci.');
+			showToast(
+				isDailyPurchase
+					? 'Stok harian & biaya belanja modal berhasil disimpan.'
+					: 'Stok harian disimpan dan dikunci.'
+			);
 		} catch (err) {
 			showError(err instanceof ApiError ? err.message : 'Gagal menyimpan stok harian.');
 		} finally {
 			busy = false;
+		}
+	}
+
+	async function removeDailyPurchase(id: string) {
+		if (!confirm('Hapus catatan belanja modal ini?')) return;
+		busyKey = `dp-del:${id}`;
+		try {
+			await apiFetch(`/api/admin/daily-purchases/${id}`, { method: 'DELETE', auth: true });
+			await Promise.all([invalidate('app:daily-purchases'), invalidate('app:analytics')]);
+			showToast('Catatan belanja harian dihapus.');
+		} catch (err) {
+			showError(err instanceof ApiError ? err.message : 'Gagal menghapus catatan belanja.');
+		} finally {
+			busyKey = null;
 		}
 	}
 
@@ -400,15 +476,65 @@
 		}
 	}
 
-	async function removeMenu(id: string) {
-		if (!confirm('Hapus menu ini? (Soft-delete jika ada pesanan aktif)')) return;
-		busyKey = `menu-del:${id}`;
+	function openDeleteMenuDialog(item: AdminMenuItem) {
+		deleteMenuTarget = item;
+		deleteMenuMode = 'soft';
+	}
+
+	async function confirmDeleteMenu() {
+		const item = deleteMenuTarget;
+		if (!item) return;
+		const isPermanent = deleteMenuMode === 'permanent';
+		busyKey = `menu-del:${item.id}`;
 		try {
-			await apiFetch(`/api/admin/menu/${id}`, { method: 'DELETE', auth: true });
+			await apiFetch(`/api/admin/menu/${item.id}${isPermanent ? '?permanent=true' : ''}`, {
+				method: 'DELETE',
+				auth: true
+			});
 			await invalidate('app:admin-menu');
-			showToast('Menu dihapus / dinonaktifkan.');
+			deleteMenuTarget = null;
+			showToast(
+				isPermanent
+					? `Menu "${item.name}" dihapus permanen.`
+					: `Menu "${item.name}" diarsipkan. Anda dapat memulihkannya di Menu Terarsip.`
+			);
 		} catch (err) {
 			showError(err instanceof ApiError ? err.message : 'Gagal menghapus menu.');
+		} finally {
+			busyKey = null;
+		}
+	}
+
+	async function restoreMenu(item: AdminMenuItem) {
+		busyKey = `menu-restore:${item.id}`;
+		try {
+			await apiFetch(`/api/admin/menu/${item.id}/restore`, {
+				method: 'POST',
+				auth: true
+			});
+			await invalidate('app:admin-menu');
+			showToast(`Menu "${item.name}" berhasil dipulihkan.`);
+		} catch (err) {
+			showError(err instanceof ApiError ? err.message : 'Gagal memulihkan menu.');
+		} finally {
+			busyKey = null;
+		}
+	}
+
+	async function confirmPermanentDeleteFromArchive() {
+		const item = permanentDeleteTarget;
+		if (!item) return;
+		busyKey = `menu-perm:${item.id}`;
+		try {
+			await apiFetch(`/api/admin/menu/${item.id}?permanent=true`, {
+				method: 'DELETE',
+				auth: true
+			});
+			await invalidate('app:admin-menu');
+			permanentDeleteTarget = null;
+			showToast(`Menu "${item.name}" dihapus permanen.`);
+		} catch (err) {
+			showError(err instanceof ApiError ? err.message : 'Gagal menghapus menu secara permanen.');
 		} finally {
 			busyKey = null;
 		}
@@ -577,6 +703,7 @@
 			</div>
 		{:else if combinedRes.data}
 			{@const [menuData, categories] = combinedRes.data}
+			{@const archivedMenus = menuData.archived_items ?? []}
 			{@const trackedMenus = menuData.items.filter(isItemTracked)}
 			{@const trackedAddons = menuData.addons.filter(isItemTracked)}
 			{@const trackedAll = [...trackedMenus, ...trackedAddons]}
@@ -790,10 +917,81 @@
 					</ul>
 				</div>
 
+				{#if editingStock && profitMode === 'DAILY_PURCHASE'}
+					<section
+						aria-label="Pencatatan biaya belanja modal harian"
+						class="rounded-2xl border-2 border-primary/35 bg-card p-4 shadow-sm"
+					>
+						<div class="flex flex-wrap items-center justify-between gap-2">
+							<div class="flex items-center gap-2">
+								<ReceiptText class="size-5 text-primary" aria-hidden="true" />
+								<h2 class="font-display text-base font-bold">
+									Biaya Modal Belanja Harian <span class="text-primary">*</span>
+								</h2>
+							</div>
+							<span class="rounded-full bg-waiting-soft px-2.5 py-0.5 text-xs font-extrabold text-waiting">
+								Wajib (Mode Belanja Harian)
+							</span>
+						</div>
+						<p class="mt-1 text-xs font-semibold text-muted-foreground">
+							Catat total pengeluaran belanja bahan pada sesi stok ini untuk menghitung laba kotor harian. Isi 0 jika hanya menyesuaikan angka stok tanpa belanja baru.
+						</p>
+						<div class="mt-3 grid gap-3 sm:grid-cols-3">
+							<div>
+								<label for="dp-cost" class="text-xs font-bold">
+									Total Biaya Modal Belanja (Rp) <span class="text-primary">*</span>
+								</label>
+								<div class="relative mt-1 flex items-center rounded-xl border border-border bg-background focus-within:border-primary">
+									<span class="pl-3 text-sm font-bold text-muted-foreground">Rp</span>
+									<input
+										id="dp-cost"
+										type="text"
+										inputMode="numeric"
+										required
+										value={purchaseCostDigits ? Number(purchaseCostDigits).toLocaleString('id-ID') : ''}
+										oninput={(e) => {
+											purchaseCostDigits = e.currentTarget.value.replace(/\D/g, '');
+										}}
+										placeholder="Contoh: 350.000"
+										class="min-h-10 w-full bg-transparent px-2.5 text-sm font-bold tabular-nums focus:outline-none"
+									/>
+								</div>
+							</div>
+							<div>
+								<label for="dp-date" class="text-xs font-bold">
+									Tanggal Pembukuan <span class="text-primary">*</span>
+								</label>
+								<div class="relative mt-1">
+									<Calendar class="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+									<input
+										id="dp-date"
+										type="date"
+										required
+										bind:value={purchaseDate}
+										class="min-h-10 w-full rounded-xl border border-border bg-background pr-3 pl-9 text-sm font-bold tabular-nums focus:border-primary focus:outline-none"
+									/>
+								</div>
+							</div>
+							<div>
+								<label for="dp-notes" class="text-xs font-bold">Catatan Belanja (opsional)</label>
+								<input
+									id="dp-notes"
+									bind:value={purchaseNotes}
+									placeholder="Misal: Belanja pasar pagi"
+									class="mt-1 min-h-10 w-full rounded-xl border border-border bg-background px-3 text-sm focus:border-primary focus:outline-none"
+								/>
+							</div>
+						</div>
+					</section>
+				{/if}
+
 				{#if editingStock}
 					<div class="sticky bottom-3 z-20 flex items-center justify-between gap-3 rounded-2xl border border-border bg-card p-3.5 shadow-lg">
 						<p class="text-xs font-bold text-muted-foreground">
 							{Object.keys(stockDraft).length} item diubah
+							{#if profitMode === 'DAILY_PURCHASE' && purchaseCostDigits !== ''}
+								· Belanja {rupiah(Number(purchaseCostDigits))}
+							{/if}
 						</p>
 						<div class="flex gap-2">
 							<button
@@ -814,6 +1012,63 @@
 							</button>
 						</div>
 					</div>
+				{/if}
+
+				{#if profitMode === 'DAILY_PURCHASE' && dailyPurchasesRes.data}
+					{@const dpData = dailyPurchasesRes.data}
+					<section aria-label="Riwayat belanja modal harian" class="overflow-hidden rounded-2xl border border-border bg-card">
+						<div class="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
+							<div>
+								<h2 class="font-display text-base font-bold">Riwayat Belanja Modal Harian</h2>
+								<p class="text-xs text-muted-foreground">
+									Total belanja modal tercatat hari ini ({dpData.today_date}):
+									<strong class="text-foreground tabular-nums">{rupiah(dpData.today_total_cents)}</strong>
+								</p>
+							</div>
+						</div>
+						{#if dpData.items.length === 0}
+							<p class="px-4 py-6 text-center text-xs font-semibold text-muted-foreground">
+								Belum ada catatan belanja modal harian. Klik "Edit Stok" untuk mencatat stok beserta biaya belanja modal hari ini.
+							</p>
+						{:else}
+							<ul class="divide-y divide-border">
+								{#each dpData.items as log (log.id)}
+									<li class="flex items-center justify-between gap-3 px-4 py-3 text-sm">
+										<div class="min-w-0">
+											<div class="flex flex-wrap items-center gap-2">
+												<span class="rounded-md bg-muted px-2 py-0.5 text-xs font-bold tabular-nums">
+													{log.purchase_date}
+												</span>
+												<span class="font-display text-base font-bold text-primary-strong tabular-nums">
+													{rupiah(log.total_cost_cents)}
+												</span>
+											</div>
+											<p class="mt-0.5 truncate text-xs text-muted-foreground">
+												{log.notes || 'Belanja stok harian'} · {dateTimeOf(log.created_at)}
+												{#if log.created_by_username}· oleh {log.created_by_username}{/if}
+											</p>
+										</div>
+										{#if isOwner}
+											<button
+												type="button"
+												disabled={busyKey === `dp-del:${log.id}`}
+												onclick={() => removeDailyPurchase(log.id)}
+												class="grid size-9 shrink-0 place-items-center rounded-lg border border-border text-primary-strong hover:bg-primary/10 disabled:opacity-50"
+												title="Hapus catatan belanja"
+												aria-label="Hapus catatan belanja {log.purchase_date}"
+											>
+												{#if busyKey === `dp-del:${log.id}`}
+													<Loader2 class="size-3.5 animate-spin" aria-hidden="true" />
+												{:else}
+													<Trash2 class="size-3.5" aria-hidden="true" />
+												{/if}
+											</button>
+										{/if}
+									</li>
+								{/each}
+							</ul>
+						{/if}
+					</section>
 				{/if}
 			{:else if tab === 'menu'}
 				<div class="flex flex-wrap items-center justify-between gap-3">
@@ -856,6 +1111,19 @@
 							>
 								<Tags class="size-4 text-primary" />
 								Kelola Kategori
+							</button>
+							<button
+								type="button"
+								onclick={() => (archivedMenuModal = true)}
+								class="inline-flex h-10 items-center gap-1.5 rounded-xl border border-border bg-card px-3.5 text-xs font-bold hover:border-primary/40"
+							>
+								<ArchiveRestore class="size-4 text-primary" />
+								<span>Menu Terarsip</span>
+								{#if archivedMenus.length > 0}
+									<span class="rounded-full bg-primary/10 px-1.5 py-0.5 text-[11px] font-extrabold text-primary-strong tabular-nums">
+										{archivedMenus.length}
+									</span>
+								{/if}
 							</button>
 						{/if}
 					</div>
@@ -924,9 +1192,10 @@
 										<button
 											type="button"
 											disabled={busyKey === `menu-del:${item.id}`}
-											onclick={() => removeMenu(item.id)}
+											onclick={() => openDeleteMenuDialog(item)}
 											class="grid size-8 place-items-center rounded-lg border border-border text-primary-strong hover:bg-primary/10 disabled:opacity-60"
-											title="Hapus"
+											title="Hapus / Arsipkan"
+											aria-label="Hapus atau arsipkan {item.name}"
 										>
 											{#if busyKey === `menu-del:${item.id}`}
 												<Loader2 class="size-3.5 animate-spin" />
@@ -1370,6 +1639,308 @@
 								<span>Simpan Add-on</span>
 							</button>
 						</form>
+					</div>
+				</div>
+			{/if}
+
+			<!-- Delete Menu Choice Dialog -->
+			{#if deleteMenuTarget}
+				{@const delBusy = busyKey === `menu-del:${deleteMenuTarget.id}`}
+				<div
+					class="fixed inset-0 z-50 grid place-items-center bg-black/50 p-4 backdrop-blur-[2px]"
+					role="alertdialog"
+					aria-modal="true"
+					aria-labelledby="delete-menu-title"
+					tabindex="-1"
+					onkeydown={(e) => e.key === 'Escape' && !delBusy && (deleteMenuTarget = null)}
+					onclick={() => !delBusy && (deleteMenuTarget = null)}
+				>
+					<div
+						class="max-h-[85dvh] w-full max-w-md overflow-y-auto rounded-2xl border border-border bg-card p-5 shadow-2xl sm:p-6"
+						role="presentation"
+						onclick={(e) => e.stopPropagation()}
+					>
+						<div class="flex items-start gap-3">
+							<span class="grid size-10 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary-strong">
+								<Trash2 class="size-5" aria-hidden="true" />
+							</span>
+							<div class="min-w-0 flex-1">
+								<h2 id="delete-menu-title" class="font-display text-lg font-bold leading-snug">
+									Hapus Menu "{deleteMenuTarget.name}"?
+								</h2>
+								<p class="mt-0.5 text-xs font-semibold text-muted-foreground">
+									{deleteMenuTarget.category.label} · {rupiah(deleteMenuTarget.price_cents)}
+								</p>
+							</div>
+						</div>
+
+						<div class="mt-4 space-y-2.5">
+							<button
+								type="button"
+								disabled={delBusy}
+								onclick={() => (deleteMenuMode = 'soft')}
+								class="flex w-full items-start gap-3 rounded-xl border p-3 text-left transition-colors {deleteMenuMode === 'soft'
+									? 'border-primary bg-primary/5'
+									: 'border-border bg-background hover:border-primary/40'}"
+							>
+								<span
+									class="mt-0.5 grid size-4 shrink-0 place-items-center rounded-full border {deleteMenuMode === 'soft'
+										? 'border-primary bg-primary'
+										: 'border-muted-foreground/50'}"
+								>
+									{#if deleteMenuMode === 'soft'}
+										<span class="size-1.5 rounded-full bg-white"></span>
+									{/if}
+								</span>
+								<div class="min-w-0 flex-1">
+									<p class="flex items-center gap-1.5 text-xs font-extrabold text-foreground">
+										<Archive class="size-3.5 text-primary" aria-hidden="true" />
+										Arsipkan (Bisa Restore)
+									</p>
+									<p class="mt-0.5 text-xs text-muted-foreground">
+										Menu disembunyikan dari daftar aktif dan pelanggan, namun dapat dipulihkan kembali lewat <strong>Menu Terarsip</strong>.
+									</p>
+								</div>
+							</button>
+
+							<button
+								type="button"
+								disabled={delBusy}
+								onclick={() => (deleteMenuMode = 'permanent')}
+								class="flex w-full items-start gap-3 rounded-xl border p-3 text-left transition-colors {deleteMenuMode === 'permanent'
+									? 'border-primary-strong bg-primary/10'
+									: 'border-border bg-background hover:border-primary/40'}"
+							>
+								<span
+									class="mt-0.5 grid size-4 shrink-0 place-items-center rounded-full border {deleteMenuMode === 'permanent'
+										? 'border-primary-strong bg-primary-strong'
+										: 'border-muted-foreground/50'}"
+								>
+									{#if deleteMenuMode === 'permanent'}
+										<span class="size-1.5 rounded-full bg-white"></span>
+									{/if}
+								</span>
+								<div class="min-w-0 flex-1">
+									<p class="flex items-center gap-1.5 text-xs font-extrabold text-primary-strong">
+										<Trash2 class="size-3.5" aria-hidden="true" />
+										Hapus Permanen
+									</p>
+									<p class="mt-0.5 text-xs text-muted-foreground">
+										Menghapus menu beserta HPP, bahan, dan foto secara permanen. Tidak dapat dipulihkan dan ditolak jika ada pesanan aktif.
+									</p>
+								</div>
+							</button>
+						</div>
+
+						{#if deleteMenuMode === 'permanent'}
+							<div class="mt-3 flex items-start gap-2 rounded-xl border border-primary/30 bg-primary/10 px-3 py-2.5 text-xs font-semibold text-primary-strong">
+								<AlertTriangle class="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+								<span>Tindakan hapus permanen tidak dapat dibatalkan.</span>
+							</div>
+						{/if}
+
+						<div class="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+							<button
+								type="button"
+								disabled={delBusy}
+								onclick={() => (deleteMenuTarget = null)}
+								class="inline-flex h-10 items-center justify-center rounded-xl border border-border bg-card px-4 text-sm font-bold text-foreground hover:bg-muted disabled:opacity-50"
+							>
+								Batal
+							</button>
+							<button
+								type="button"
+								disabled={delBusy}
+								onclick={confirmDeleteMenu}
+								class="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl px-4 text-sm font-bold text-on-primary disabled:opacity-50 {deleteMenuMode === 'permanent'
+									? 'bg-primary-strong hover:bg-primary'
+									: 'bg-primary hover:bg-primary-strong'}"
+							>
+								{#if delBusy}
+									<Loader2 class="size-4 animate-spin" aria-hidden="true" />
+								{/if}
+								{deleteMenuMode === 'permanent' ? 'Hapus Permanen' : 'Arsipkan Menu'}
+							</button>
+						</div>
+					</div>
+				</div>
+			{/if}
+
+			<!-- Archived Menus Dialog (Restore & Hapus Permanen) -->
+			{#if archivedMenuModal}
+				<div
+					class="fixed inset-0 z-50 grid place-items-center bg-black/60 p-4"
+					role="dialog"
+					aria-modal="true"
+					aria-labelledby="archived-menu-title"
+					tabindex="-1"
+					onkeydown={(e) => e.key === 'Escape' && !permanentDeleteTarget && (archivedMenuModal = false)}
+					onclick={() => (archivedMenuModal = false)}
+				>
+					<div
+						class="flex max-h-[85dvh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-2xl"
+						role="presentation"
+						onclick={(e) => e.stopPropagation()}
+					>
+						<div class="flex items-start justify-between gap-3 border-b border-border px-5 py-4">
+							<div>
+								<h2 id="archived-menu-title" class="flex items-center gap-2 font-display text-lg font-bold">
+									<ArchiveRestore class="size-5 text-primary" aria-hidden="true" />
+									Menu Terarsip ({archivedMenus.length})
+								</h2>
+								<p class="mt-0.5 text-xs text-muted-foreground">
+									Menu yang diarsipkan disembunyikan dari pelanggan. Anda dapat memulihkan (Restore) atau menghapus secara permanen.
+								</p>
+							</div>
+							<button
+								type="button"
+								onclick={() => (archivedMenuModal = false)}
+								class="grid size-9 shrink-0 place-items-center rounded-xl border border-border bg-background hover:bg-primary/10"
+								aria-label="Tutup dialog menu terarsip"
+							>
+								<X class="size-4" aria-hidden="true" />
+							</button>
+						</div>
+
+						<div class="flex-1 overflow-y-auto p-5">
+							{#if archivedMenus.length === 0}
+								<div class="flex flex-col items-center justify-center rounded-2xl border border-dashed border-border bg-background px-4 py-10 text-center">
+									<Archive class="size-8 text-muted-foreground/60" aria-hidden="true" />
+									<p class="mt-2 text-sm font-bold text-foreground">Belum ada menu terarsip</p>
+									<p class="mt-0.5 text-xs text-muted-foreground">
+										Menu yang Anda arsipkan akan muncul di sini untuk dipulihkan atau dihapus permanen.
+									</p>
+								</div>
+							{:else}
+								<ul class="divide-y divide-border rounded-2xl border border-border bg-background">
+									{#each archivedMenus as item (item.id)}
+										{@const restoring = busyKey === `menu-restore:${item.id}`}
+										{@const deleting = busyKey === `menu-perm:${item.id}`}
+										<li class="flex flex-col gap-3 p-3.5 sm:flex-row sm:items-center sm:justify-between">
+											<div class="flex min-w-0 items-center gap-3">
+												<div class="size-14 shrink-0 overflow-hidden rounded-xl bg-muted">
+													{#if item.image_url}
+														<img src={item.image_url} alt={item.name} class="h-full w-full object-cover opacity-80" />
+													{:else}
+														<div class="grid h-full w-full place-items-center text-primary/40">
+															<UtensilsCrossed class="size-5" aria-hidden="true" />
+														</div>
+													{/if}
+												</div>
+												<div class="min-w-0 flex-1">
+													<p class="truncate font-display text-sm font-bold text-foreground">{item.name}</p>
+													<p class="text-xs text-muted-foreground">
+														{item.category.label} · {rupiah(item.price_cents)} · HPP {rupiah(item.hpp_cents)}
+													</p>
+													<span class="mt-1 inline-flex items-center rounded-md bg-waiting-soft px-2 py-0.5 text-[11px] font-bold text-waiting">
+														Diarsipkan
+													</span>
+												</div>
+											</div>
+
+											<div class="flex shrink-0 items-center justify-end gap-2">
+												<button
+													type="button"
+													disabled={restoring || deleting}
+													onclick={() => restoreMenu(item)}
+													class="inline-flex h-9 items-center gap-1.5 rounded-xl bg-done-soft px-3 text-xs font-extrabold text-done hover:opacity-90 disabled:opacity-50"
+												>
+													{#if restoring}
+														<Loader2 class="size-3.5 animate-spin" aria-hidden="true" />
+													{:else}
+														<RotateCcw class="size-3.5" aria-hidden="true" />
+													{/if}
+													Restore
+												</button>
+												<button
+													type="button"
+													disabled={restoring || deleting}
+													onclick={() => (permanentDeleteTarget = item)}
+													class="inline-flex h-9 items-center gap-1.5 rounded-xl border border-primary/30 bg-card px-3 text-xs font-extrabold text-primary-strong hover:bg-primary/10 disabled:opacity-50"
+												>
+													{#if deleting}
+														<Loader2 class="size-3.5 animate-spin" aria-hidden="true" />
+													{:else}
+														<Trash2 class="size-3.5" aria-hidden="true" />
+													{/if}
+													Hapus Permanen
+												</button>
+											</div>
+										</li>
+									{/each}
+								</ul>
+							{/if}
+						</div>
+
+						<div class="flex justify-end border-t border-border px-5 py-3">
+							<button
+								type="button"
+								onclick={() => (archivedMenuModal = false)}
+								class="inline-flex h-10 items-center rounded-xl border border-border bg-background px-4 text-xs font-bold hover:bg-muted"
+							>
+								Tutup
+							</button>
+						</div>
+					</div>
+				</div>
+			{/if}
+
+			<!-- Confirm Permanent Delete From Archive Dialog -->
+			{#if permanentDeleteTarget}
+				{@const permBusy = busyKey === `menu-perm:${permanentDeleteTarget.id}`}
+				<div
+					class="fixed inset-0 z-[60] grid place-items-center bg-black/55 p-4 backdrop-blur-[2px]"
+					role="alertdialog"
+					aria-modal="true"
+					aria-labelledby="perm-delete-menu-title"
+					tabindex="-1"
+					onkeydown={(e) => e.key === 'Escape' && !permBusy && (permanentDeleteTarget = null)}
+					onclick={() => !permBusy && (permanentDeleteTarget = null)}
+				>
+					<div
+						class="w-full max-w-md rounded-2xl border border-border bg-card p-5 shadow-2xl sm:p-6"
+						role="presentation"
+						onclick={(e) => e.stopPropagation()}
+					>
+						<div class="flex items-start gap-3">
+							<span class="grid size-10 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary-strong">
+								<AlertTriangle class="size-5" aria-hidden="true" />
+							</span>
+							<div>
+								<h2 id="perm-delete-menu-title" class="font-display text-lg font-bold leading-snug">
+									Hapus Permanen "{permanentDeleteTarget.name}"?
+								</h2>
+								<p class="mt-1 text-xs font-semibold text-muted-foreground">
+									{permanentDeleteTarget.category.label} · {rupiah(permanentDeleteTarget.price_cents)}
+								</p>
+							</div>
+						</div>
+
+						<p class="mt-4 rounded-xl border border-primary/25 bg-primary/5 p-3 text-xs font-semibold text-primary-strong">
+							Menu beserta riwayat HPP, komposisi bahan, dan fotonya akan dihapus permanen dan tidak dapat di-restore kembali. Aksi akan ditolak jika masih ada pesanan aktif.
+						</p>
+
+						<div class="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+							<button
+								type="button"
+								disabled={permBusy}
+								onclick={() => (permanentDeleteTarget = null)}
+								class="inline-flex h-10 items-center justify-center rounded-xl border border-border bg-card px-4 text-sm font-bold hover:bg-muted disabled:opacity-50"
+							>
+								Batal
+							</button>
+							<button
+								type="button"
+								disabled={permBusy}
+								onclick={confirmPermanentDeleteFromArchive}
+								class="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl bg-primary-strong px-4 text-sm font-bold text-on-primary hover:bg-primary disabled:opacity-50"
+							>
+								{#if permBusy}
+									<Loader2 class="size-4 animate-spin" aria-hidden="true" />
+								{/if}
+								Ya, Hapus Permanen
+							</button>
+						</div>
 					</div>
 				</div>
 			{/if}

@@ -35,13 +35,28 @@ const make =
 	(title: string, description?: string, opts?: Pick<ToastOptions, 'duration'>) =>
 		push({ title, description, tone, ...opts });
 
-export const toast = Object.assign((opts: ToastOptions) => push(opts), {
+type ToastApi = ((opts: ToastOptions) => number) & {
+	success: (title: string, description?: string, opts?: Pick<ToastOptions, 'duration'>) => number;
+	error: (title: string, description?: string, opts?: Pick<ToastOptions, 'duration'>) => number;
+	warning: (title: string, description?: string, opts?: Pick<ToastOptions, 'duration'>) => number;
+	info: (title: string, description?: string, opts?: Pick<ToastOptions, 'duration'>) => number;
+	dismiss: (id: number) => void;
+	readonly items: ToastItem[];
+};
+
+const toastBase = Object.assign((opts: ToastOptions) => push(opts), {
 	success: make('success'),
 	error: make('error'),
 	warning: make('warning'),
 	info: make('info'),
-	dismiss,
-	get items() {
-		return items;
-	}
+	dismiss
 });
+
+Object.defineProperty(toastBase, 'items', {
+	get() {
+		return items;
+	},
+	enumerable: true
+});
+
+export const toast = toastBase as ToastApi;

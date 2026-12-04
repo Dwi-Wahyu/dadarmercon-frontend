@@ -261,7 +261,15 @@
 							{rupiah(stats.revenue_cents)}
 						</p>
 						<div class="mt-auto flex flex-col gap-1 pt-3 text-xs font-semibold text-muted-foreground tabular-nums">
-							<span>Modal bahan {compactRupiah(stats.hpp_cents)}</span>
+							{#if (stats.cogs_cost_cents ?? 0) > 0 && (stats.daily_purchase_cost_cents ?? 0) > 0}
+								<span>
+									HPP {compactRupiah(stats.cogs_cost_cents ?? 0)} + Belanja {compactRupiah(stats.daily_purchase_cost_cents ?? 0)}
+								</span>
+							{:else if stats.profit_mode === 'DAILY_PURCHASE' || (stats.daily_purchase_cost_cents ?? 0) > 0}
+								<span>Belanja modal {compactRupiah(stats.hpp_cents)}</span>
+							{:else}
+								<span>Modal bahan {compactRupiah(stats.hpp_cents)}</span>
+							{/if}
 							{#if revDelta !== null}
 								<p
 									class="flex items-center gap-1 text-xs font-bold tabular-nums {revDelta >= 0
@@ -291,7 +299,14 @@
 							{rupiah(stats.profit_cents)}
 						</p>
 						<div class="mt-auto flex flex-col gap-1 pt-3 text-xs font-semibold text-muted-foreground tabular-nums">
-							<span>Margin {stats.margin_pct}% setelah HPP</span>
+							<span>
+								Margin {stats.margin_pct}% setelah
+								{(stats.cogs_cost_cents ?? 0) > 0 && (stats.daily_purchase_cost_cents ?? 0) > 0
+									? 'HPP & belanja'
+									: stats.profit_mode === 'DAILY_PURCHASE' || (stats.daily_purchase_cost_cents ?? 0) > 0
+										? 'belanja modal'
+										: 'HPP'}
+							</span>
 							{#if profDelta !== null}
 								<p
 									class="flex items-center gap-1 text-xs font-bold tabular-nums {profDelta >= 0
@@ -377,7 +392,15 @@
 								</h2>
 								{#if activeBucket}
 									<p class="text-xs font-bold text-primary tabular-nums">
-										{activeBucket.full_label}: Omzet {rupiah(activeBucket.revenue_cents ?? 0)} · Profit {rupiah(activeBucket.profit_cents ?? 0)} ({activeBucket.transactions} transaksi)
+										{activeBucket.full_label}: Omzet {rupiah(activeBucket.revenue_cents ?? 0)}
+										{#if activeBucket.profit_cents !== null}
+											· Profit {rupiah(activeBucket.profit_cents)}
+										{/if}
+										({activeBucket.transactions} transaksi)
+									</p>
+								{:else if data.period === 'today' && stats.profit_mode === 'DAILY_PURCHASE'}
+									<p class="text-xs font-semibold text-muted-foreground">
+										Mode Belanja Harian: laba dihitung per hari (lihat ringkasan KPI di atas atau filter 7 Hari / Bulan Ini).
 									</p>
 								{/if}
 							</div>
@@ -571,9 +594,11 @@
 												<p class="font-display text-sm font-bold text-foreground">
 													{rupiah(tm.revenue_cents)}
 												</p>
-												<p class="text-xs font-bold text-done">
-													+{rupiah(tm.profit_cents)}
-												</p>
+												{#if tm.profit_cents !== 0 || stats.profit_mode !== 'DAILY_PURCHASE'}
+													<p class="text-xs font-bold text-done">
+														+{rupiah(tm.profit_cents)}
+													</p>
+												{/if}
 											</div>
 										</div>
 										<div
@@ -600,6 +625,7 @@
 		open={openModal}
 		menus={menuRes.data.items}
 		addons={menuRes.data.addons}
+		profitMode={adminCfgRes.data?.profit_mode ?? 'COGS'}
 		busy={togglingStore}
 		onClose={() => (openModal = false)}
 		onUseCurrentStock={async () => {

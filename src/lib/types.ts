@@ -8,6 +8,7 @@ export type DisputeType = 'complain' | 'refund';
 export type DisputeStatus = 'open' | 'reviewing' | 'approved' | 'resolved' | 'rejected';
 export type BillingStatus = 'pending' | 'paid' | 'overdue' | 'current';
 export type OpenMode = 'auto' | 'open' | 'closed';
+export type ProfitMode = 'COGS' | 'DAILY_PURCHASE';
 export type ReviewStatus = 'pending' | 'published' | 'hidden';
 export type SharedStockRole = 'rice' | 'egg' | null;
 
@@ -51,6 +52,7 @@ export interface AdminConfig {
 	receipt_footer: string;
 	sound_order: boolean;
 	sound_proof: boolean;
+	profit_mode: ProfitMode;
 	business_hours: BusinessHour[];
 }
 
@@ -93,6 +95,7 @@ export interface AdminMenuItem extends MenuItem {
 	hpp_cents: number;
 	image_object_key: string | null;
 	sort_order: number;
+	is_archived?: boolean;
 }
 
 export interface Addon {
@@ -122,6 +125,7 @@ export interface MenuResponse {
 
 export interface AdminMenuResponse {
 	items: AdminMenuItem[];
+	archived_items?: AdminMenuItem[];
 	addons: AdminAddon[];
 }
 
@@ -191,6 +195,7 @@ export interface Order {
 	payment_status: PaymentStatus;
 	pay_method: PayMethod;
 	source: OrderSource;
+	profit_mode?: ProfitMode;
 	qris_payload: string | null;
 	pay_by: number;
 	eta_at: number | null;
@@ -213,6 +218,30 @@ export interface AdminOrder extends Order {
 	hpp_cents: number;
 	profit_cents: number;
 	eta_adjusted: boolean;
+}
+
+export interface AdminOrdersSummary {
+	done_count: number;
+	cancelled_count: number;
+	revenue_cents: number;
+	cogs_cost_cents: number;
+	daily_purchase_cost_cents: number;
+	total_cost_cents: number;
+	profit_cents: number;
+	sim_fee_cents: number;
+	cogs_orders_count: number;
+	daily_purchase_orders_count: number;
+	is_filtered_subset: boolean;
+}
+
+export interface DailyPurchaseLog {
+	id: string;
+	purchase_date: string;
+	total_cost_cents: number;
+	notes: string;
+	stock_snapshot: { kind: string; id: string; name: string; stock: number }[];
+	created_at: number;
+	created_by_username: string | null;
 }
 
 export interface PublicReview {
@@ -307,8 +336,13 @@ export interface TopMenuStat {
 }
 
 export interface AdminAnalytics {
+	profit_mode?: ProfitMode;
 	revenue_cents: number;
 	hpp_cents: number;
+	cogs_cost_cents?: number;
+	daily_purchase_cost_cents?: number;
+	cogs_orders_count?: number;
+	daily_purchase_orders_count?: number;
 	profit_cents: number;
 	margin_pct: number;
 	completed_orders: number;

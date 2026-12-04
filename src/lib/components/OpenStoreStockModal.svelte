@@ -2,12 +2,13 @@
 	import { onMount } from 'svelte';
 	import { Loader2, PackageCheck } from 'lucide-svelte';
 	import { isItemTracked } from '$lib/stock';
-	import type { Addon, MenuItem } from '$lib/types';
+	import type { Addon, MenuItem, ProfitMode } from '$lib/types';
 
 	let {
 		open = false,
 		menus = [],
 		addons = [],
+		profitMode = 'COGS',
 		busy = false,
 		onClose,
 		onUseCurrentStock,
@@ -16,6 +17,7 @@
 		open: boolean;
 		menus: MenuItem[];
 		addons: Addon[];
+		profitMode?: ProfitMode;
 		busy?: boolean;
 		onClose: () => void;
 		onUseCurrentStock: () => void;
@@ -55,10 +57,13 @@
 		role="alertdialog"
 		aria-modal="true"
 		aria-labelledby="open-store-title"
+		tabindex="-1"
+		onkeydown={(e) => e.key === 'Escape' && onClose()}
 		onclick={onClose}
 	>
 		<div
 			class="max-h-[85dvh] w-full max-w-md overflow-y-auto rounded-2xl border border-border bg-card p-5 shadow-xl sm:p-6"
+			role="presentation"
 			onclick={(e) => e.stopPropagation()}
 		>
 			<div class="flex items-start gap-3">
@@ -71,6 +76,11 @@
 			</div>
 			<p class="mt-2 text-sm text-muted-foreground">
 				Perbarui jumlah porsi {trackedMenuNames} dan lauk utama agar stok di aplikasi sesuai kesiapan dapur hari ini.
+				{#if profitMode === 'DAILY_PURCHASE'}
+					<span class="mt-1 block font-semibold text-foreground">
+						Mode Belanja Harian aktif: Anda juga dapat mencatat total biaya modal belanja hari ini saat input stok.
+					</span>
+				{/if}
 			</p>
 			<p
 				class="mt-3 rounded-xl px-3 py-2 text-sm font-semibold tabular-nums {outCount > 0 || lowCount > 0

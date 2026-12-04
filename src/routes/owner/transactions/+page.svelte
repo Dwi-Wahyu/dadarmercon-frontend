@@ -2,29 +2,32 @@
 	import { goto } from '$app/navigation';
 	import {
 		Calendar,
-		Check,
-		ChevronDown,
 		ChevronLeft,
 		ChevronRight,
 		Download,
 		Eye,
 		Info,
 		Printer,
+		RotateCcw,
 		Search,
+		SlidersHorizontal,
 		X,
 		ZoomIn,
 		ZoomOut
 	} from 'lucide-svelte';
 	import CustomSelect, { type SelectOption } from '$lib/components/CustomSelect.svelte';
+	import RangeCalendar from '$lib/components/RangeCalendar.svelte';
 	import Skeleton from '$lib/components/Skeleton.svelte';
+	import { apiDownloadBlob } from '$lib/api';
 	import { createAsyncResource } from '$lib/async.svelte';
 	import { dateTimeOf, queueLabel, rupiah, tableLabel, timeOf } from '$lib/format';
 	import { toast } from '$lib/toast.svelte';
 	import type { AdminOrder, Fulfillment } from '$lib/types';
+	import { formatYmd } from './+page';
 
 	let { data } = $props();
 
-	type DateRangeFilter = 'today' | '7d' | '30d' | 'all';
+	type DateRangeFilter = 'today' | '7d' | '30d' | 'all' | 'custom';
 	type SourceFilter = 'all' | 'qr' | 'pos';
 	type StatusFilter = 'all' | 'done' | 'cancelled';
 
@@ -32,7 +35,8 @@
 		{ value: 'today', label: 'Hari Ini' },
 		{ value: '7d', label: '7 Hari Terakhir' },
 		{ value: '30d', label: '30 Hari Terakhir' },
-		{ value: 'all', label: 'Semua Waktu' }
+		{ value: 'all', label: 'Semua Waktu' },
+		{ value: 'custom', label: 'Custom (Rentang Tanggal)' }
 	];
 
 	const SOURCE_OPTIONS: SelectOption<SourceFilter>[] = [
@@ -54,10 +58,12 @@
 	};
 
 	const SELECT_COMPACT =
-		'[&>button]:h-11 [&>button]:min-h-11! [&>button]:rounded-md [&>button]:border [&>button]:border-border [&>button]:bg-background [&>button]:px-3 [&>button]:text-sm';
+		'[&>button]:h-10 [&>button]:min-h-10! [&>button]:rounded-md [&>button]:border [&>button]:border-border [&>button]:bg-background [&>button]:px-3 [&>button]:text-sm';
 
 	let q = $state('');
 	let dateRange = $state<DateRangeFilter>('30d');
+	let dateFrom = $state('');
+	let dateTo = $state('');
 	let sourceFilter = $state<SourceFilter>('all');
 	let statusFilter = $state<StatusFilter>('all');
 
@@ -65,34 +71,31 @@
 	let zoomOpen = $state(false);
 	let zoomScale = $state<1 | 1.75>(1.75);
 	let feeInfoOpen = $state(false);
+	let exporting = $state(false);
 
-	// Column filter popovers
-	let timeFilterOpen = $state(false);
-	let statusFilterOpen = $state(false);
-	let timeFilterEl: HTMLDivElement | undefined = $state();
-	let statusFilterEl: HTMLDivElement | undefined = $state();
+	// Filter Lanjutan popover
+	let advancedFilterOpen = $state(false);
+	let advancedFilterEl: HTMLDivElement | undefined = $state();
 
 	$effect(() => {
 		q = data.filters.q ?? '';
 		dateRange = (data.filters.date_range as DateRangeFilter) || '30d';
+		dateFrom = data.filters.date_from ?? '';
+		dateTo = data.filters.date_to ?? '';
 		sourceFilter = (data.filters.source as SourceFilter) || 'all';
 		statusFilter = (data.filters.status as StatusFilter) || 'all';
 	});
 
 	$effect(() => {
-		if (!timeFilterOpen && !statusFilterOpen) return;
+		if (!advancedFilterOpen) return;
 		const onDown = (e: MouseEvent | TouchEvent) => {
-			if (timeFilterOpen && timeFilterEl && !timeFilterEl.contains(e.target as Node)) {
-				timeFilterOpen = false;
-			}
-			if (statusFilterOpen && statusFilterEl && !statusFilterEl.contains(e.target as Node)) {
-				statusFilterOpen = false;
+			if (advancedFilterEl && !advancedFilterEl.contains(e.target as Node)) {
+				advancedFilterOpen = false;
 			}
 		};
 		const onKey = (e: KeyboardEvent) => {
 			if (e.key === 'Escape') {
-				timeFilterOpen = false;
-				statusFilterOpen = false;
+				advancedFilterOpen = false;
 			}
 		};
 		document.addEventListener('mousedown', onDown);
@@ -112,9 +115,26 @@
 	);
 	const configRes = createAsyncResource(() => data.config);
 
+	const activeAdvancedCount = $derived(
+		(sourceFilter !== 'all' ? 1 : 0) +
+			(statusFilter !== 'all' ? 1 : 0) +
+			(dateRange === 'custom' || dateRange === '7d' ? 1 : 0)
+	);
+
+	const hasAnyFilter = $derived(
+		q.trim() !== '' ||
+			sourceFilter !== 'all' ||
+			statusFilter !== 'all' ||
+			dateRange !== '30d' ||
+			dateFrom !== '' ||
+			dateTo !== ''
+	);
+
 	function applyFilters(next: {
 		q?: string;
 		date_range?: DateRangeFilter;
+		date_from?: string;
+		date_to?: string;
 		source?: SourceFilter;
 		status?: StatusFilter;
 		page?: number;
@@ -122,18 +142,45 @@
 		const p = new URLSearchParams();
 		const qVal = (next.q ?? q).trim();
 		const dr = next.date_range ?? dateRange;
+		const df = next.date_from !== undefined ? next.date_from : dateFrom;
+		const dt = next.date_to !== undefined ? next.date_to : dateTo;
 		const src = next.source ?? sourceFilter;
 		const st = next.status ?? statusFilter;
 		const pg = next.page ?? 1;
 
+		if (dr === 'custom' && !df && !dt) {
+			toast.error('Pilih tanggal awal atau rentang tanggal pada kalender terlebih dahulu.');
+			return;
+		}
+
 		if (qVal) p.set('q', qVal);
 		if (dr !== '30d') p.set('date_range', dr);
+		if (dr === 'custom') {
+			if (df) p.set('date_from', df);
+			if (dt) p.set('date_to', dt);
+		}
 		if (src !== 'all') p.set('source', src);
 		if (st !== 'all') p.set('status', st);
 		if (pg > 1) p.set('page', String(pg));
 
+		advancedFilterOpen = false;
 		const qs = p.toString();
 		goto(qs ? `/owner/transactions?${qs}` : '/owner/transactions', {
+			keepFocus: true,
+			noScroll: true,
+			replaceState: true
+		});
+	}
+
+	function resetFilters() {
+		q = '';
+		dateRange = '30d';
+		dateFrom = '';
+		dateTo = '';
+		sourceFilter = 'all';
+		statusFilter = 'all';
+		advancedFilterOpen = false;
+		goto('/owner/transactions', {
 			keepFocus: true,
 			noScroll: true,
 			replaceState: true
@@ -160,67 +207,62 @@
 		return qty > freeThreshold ? 0 : qty * feePerQty;
 	}
 
-	function handleExportCsv(items: AdminOrder[]) {
-		const headers = [
-			'No Antrean',
-			'Kode Referensi',
-			'Waktu',
-			'Sumber',
-			'Nama Pemesan',
-			'Pengambilan / Meja',
-			'Item Pesanan',
-			'Metode Bayar',
-			'Total (Rp)',
-			'Estimasi Profit (Rp)',
-			'Status'
-		];
+	async function handleExportXlsx() {
+		if (exporting) return;
+		exporting = true;
+		try {
+			const params = new URLSearchParams();
+			const f = data.filters;
+			if (f.q?.trim()) params.set('q', f.q.trim());
+			if (f.status === 'done' || f.status === 'cancelled') {
+				params.set('status', f.status);
+			} else {
+				params.set('status', 'done,cancelled');
+			}
+			if (f.source === 'qr' || f.source === 'pos') {
+				params.set('source', f.source);
+			}
+			const todayIso = formatYmd(new Date());
+			if (f.date_range === 'today') {
+				params.set('date_from', todayIso);
+				params.set('date_to', todayIso);
+			} else if (f.date_range === '7d') {
+				params.set('date_from', formatYmd(new Date(Date.now() - 6 * 86_400_000)));
+				params.set('date_to', todayIso);
+			} else if (f.date_range === '30d') {
+				params.set('date_from', formatYmd(new Date(Date.now() - 29 * 86_400_000)));
+				params.set('date_to', todayIso);
+			} else if (f.date_range === 'custom') {
+				if (f.date_from) params.set('date_from', f.date_from);
+				if (f.date_to) params.set('date_to', f.date_to);
+			}
 
-		const rows = items.map((o) => {
-			const cancelled = o.status === 'cancelled';
-			const loc =
-				o.fulfillment === 'delivery' && o.table_id
-					? `${FULFILLMENT_LABEL[o.fulfillment]} (${tableLabel(o.table_id)})`
-					: FULFILLMENT_LABEL[o.fulfillment];
-			const itemsText = o.lines.map((l) => `${l.qty}x ${lineLabel(l)}`).join('; ');
-			return [
-				`#${queueLabel(o.queue_number)}`,
-				o.ref,
-				dateTimeOf(o.created_at),
-				o.source === 'qr' ? 'Online QR' : 'Kasir POS',
-				o.customer_name,
-				loc,
-				itemsText,
-				o.pay_method === 'cash' ? 'Tunai' : 'QRIS',
-				String(cancelled ? 0 : o.total_cents),
-				String(cancelled ? 0 : o.profit_cents),
-				cancelled ? `Dibatalkan (${o.cancel_reason || 'Kasir'})` : 'Selesai'
-			];
-		});
-
-		const escapeCsv = (val: string) => `"${val.replace(/"/g, '""')}"`;
-		const csvContent =
-			'\uFEFF' +
-			[headers.map(escapeCsv).join(','), ...rows.map((r) => r.map(escapeCsv).join(','))].join('\n');
-
-		const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-		const url = URL.createObjectURL(blob);
-		const link = document.createElement('a');
-		link.href = url;
-		link.download = `riwayat-transaksi-dadar-mercon-${new Date().toISOString().slice(0, 10)}.csv`;
-		document.body.appendChild(link);
-		link.click();
-		document.body.removeChild(link);
-		URL.revokeObjectURL(url);
-
-		toast.success(`${items.length} baris transaksi berhasil diekspor ke CSV.`);
+			const { blob, filename } = await apiDownloadBlob(
+				`/api/admin/orders/export?${params.toString()}`
+			);
+			const url = URL.createObjectURL(blob);
+			const link = document.createElement('a');
+			link.href = url;
+			link.download =
+				filename ?? `laporan-keuangan-dadar-mercon-${formatYmd(new Date())}.xlsx`;
+			document.body.appendChild(link);
+			link.click();
+			document.body.removeChild(link);
+			URL.revokeObjectURL(url);
+			toast.success('Laporan keuangan Excel (.xlsx) berhasil diunduh.');
+		} catch (e) {
+			toast.error(e instanceof Error ? e.message : 'Gagal mengekspor laporan keuangan.');
+		} finally {
+			exporting = false;
+		}
 	}
 </script>
 
 <main class="no-print flex-1 bg-background px-4 py-4 md:min-h-0 md:overflow-y-auto lg:px-6">
 	<div class="mx-auto flex w-full max-w-7xl flex-col gap-3">
-		{#if ordersRes.loading}
+		{#if ordersRes.loading && !ordersRes.data}
 			<Skeleton variant="transactions" />
-		{:else if ordersRes.error}
+		{:else if ordersRes.error && !ordersRes.data}
 			<div class="rounded-lg border border-primary/30 bg-card p-4 text-sm text-primary-strong">
 				Gagal memuat transaksi: {ordersRes.error instanceof Error
 					? ordersRes.error.message
@@ -229,20 +271,21 @@
 		{:else if ordersRes.data}
 			{@const res = ordersRes.data}
 			{@const cfg = configRes.data}
+			{@const sum = res.summary}
 			{@const doneItems = res.items.filter((o) => o.status === 'done')}
-			{@const cancelCount = res.items.filter((o) => o.status === 'cancelled').length}
-			{@const totalRevenue = doneItems.reduce(
-				(s, o) => s + o.total_cents - o.refund_amount_cents,
-				0
-			)}
-			{@const totalProfit = doneItems.reduce((s, o) => s + o.profit_cents, 0)}
+			{@const doneCount = sum?.done_count ?? doneItems.length}
+			{@const cancelCount = sum?.cancelled_count ?? res.items.filter((o) => o.status === 'cancelled').length}
+			{@const totalRevenue =
+				sum?.revenue_cents ??
+				doneItems.reduce((s, o) => s + o.total_cents - o.refund_amount_cents, 0)}
+			{@const totalProfit =
+				sum?.profit_cents ?? doneItems.reduce((s, o) => s + o.profit_cents, 0)}
 			{@const feePerQty = cfg?.platform_fee_per_qty_cents ?? 500}
 			{@const freeThreshold = cfg?.platform_free_threshold_qty ?? 5}
 			{@const isTrial = cfg?.platform_is_trial ?? true}
-			{@const simFeeTotal = doneItems.reduce(
-				(s, o) => s + calcOrderFee(o, feePerQty, freeThreshold),
-				0
-			)}
+			{@const simFeeTotal =
+				sum?.sim_fee_cents ??
+				doneItems.reduce((s, o) => s + calcOrderFee(o, feePerQty, freeThreshold), 0)}
 			{@const totalPages = Math.max(1, Math.ceil(res.total / res.per_page))}
 
 			<!-- RINGKASAN HASIL FILTER -->
@@ -250,7 +293,7 @@
 				<div class="min-w-0 rounded-lg border border-border bg-card px-4 py-3">
 					<dt class="text-xs font-bold text-muted-foreground">Selesai</dt>
 					<dd class="truncate font-display text-lg font-bold text-foreground tabular-nums">
-						{doneItems.length}
+						{doneCount}
 					</dd>
 				</div>
 				<div class="min-w-0 rounded-lg border border-border bg-card px-4 py-3">
@@ -266,10 +309,23 @@
 					</dd>
 				</div>
 				<div class="min-w-0 rounded-lg border border-border bg-card px-4 py-3">
-					<dt class="text-xs font-bold text-muted-foreground">Profit Bersih</dt>
-					<dd class="truncate font-display text-lg font-bold text-done tabular-nums">
+					<dt class="text-xs font-bold text-muted-foreground">Laba Kotor</dt>
+					<dd
+						class="truncate font-display text-lg font-bold tabular-nums {totalProfit < 0
+							? 'text-primary-strong'
+							: 'text-done'}"
+					>
 						{rupiah(totalProfit)}
 					</dd>
+					{#if sum && sum.daily_purchase_cost_cents > 0}
+						<dd class="mt-0.5 truncate text-[11px] font-semibold text-muted-foreground tabular-nums">
+							Termasuk belanja harian {rupiah(sum.daily_purchase_cost_cents)}
+						</dd>
+					{:else if sum && sum.is_filtered_subset && sum.daily_purchase_orders_count > 0}
+						<dd class="mt-0.5 truncate text-[11px] font-semibold text-muted-foreground">
+							Sub-filter: belanja harian dihitung per hari penuh
+						</dd>
+					{/if}
 				</div>
 				<button
 					type="button"
@@ -294,23 +350,110 @@
 						{rupiah(simFeeTotal)}
 					</p>
 					<p class="text-xs font-semibold text-balance text-muted-foreground tabular-nums">
-						Simulasi {rupiah(feePerQty)}/item · {isTrial ? 'Rp0 ditagihkan' : 'Ditagih harian'}
+						Skema tetap {rupiah(feePerQty)}/item (gratis &gt;{freeThreshold}) · {isTrial ? 'Rp0 ditagihkan' : 'Ditagih harian'}
 					</p>
 				</button>
 			</dl>
 
 			<!-- TABEL TRANSAKSI -->
 			<section aria-label="Tabel transaksi" class="rounded-lg border border-border bg-card">
-				<!-- Table Bar: Search + Source Select + Ekspor CSV -->
+				<!-- Table Card Header: Quick Tabs + Search + Filter Lanjutan + Terapkan + Bersihkan + Ekspor -->
 				<form
 					onsubmit={(e) => {
 						e.preventDefault();
 						applyFilters({ page: 1 });
 					}}
-					class="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3"
+					class="flex flex-col gap-3 border-b border-border px-4 py-3"
 				>
-					<div class="flex flex-wrap items-center gap-3">
-						<div class="relative w-56 sm:w-64">
+					<!-- Baris 1: Quick Period Tabs + Ekspor -->
+					<div class="flex flex-wrap items-center justify-between gap-2">
+						<div
+							role="tablist"
+							aria-label="Tab periode transaksi"
+							class="inline-flex flex-wrap items-center gap-1 rounded-lg border border-border bg-background p-1"
+						>
+							<button
+								type="button"
+								role="tab"
+								aria-selected={dateRange === 'today'}
+								onclick={() => {
+									dateRange = 'today';
+									dateFrom = '';
+									dateTo = '';
+									applyFilters({ date_range: 'today', date_from: '', date_to: '', page: 1 });
+								}}
+								class="inline-flex h-8 items-center rounded-md px-3 text-xs font-bold transition-colors {dateRange === 'today'
+									? 'bg-primary text-on-primary shadow-xs'
+									: 'text-muted-foreground hover:text-foreground'}"
+							>
+								Hari Ini
+							</button>
+							<button
+								type="button"
+								role="tab"
+								aria-selected={dateRange === '30d'}
+								onclick={() => {
+									dateRange = '30d';
+									dateFrom = '';
+									dateTo = '';
+									applyFilters({ date_range: '30d', date_from: '', date_to: '', page: 1 });
+								}}
+								class="inline-flex h-8 items-center rounded-md px-3 text-xs font-bold transition-colors {dateRange === '30d'
+									? 'bg-primary text-on-primary shadow-xs'
+									: 'text-muted-foreground hover:text-foreground'}"
+							>
+								30 Hari
+							</button>
+							<button
+								type="button"
+								role="tab"
+								aria-selected={dateRange === 'all'}
+								onclick={() => {
+									dateRange = 'all';
+									dateFrom = '';
+									dateTo = '';
+									applyFilters({ date_range: 'all', date_from: '', date_to: '', page: 1 });
+								}}
+								class="inline-flex h-8 items-center rounded-md px-3 text-xs font-bold transition-colors {dateRange === 'all'
+									? 'bg-primary text-on-primary shadow-xs'
+									: 'text-muted-foreground hover:text-foreground'}"
+							>
+								Semua Waktu
+							</button>
+							{#if dateRange === 'custom'}
+								<span class="inline-flex h-8 items-center gap-1.5 rounded-md bg-primary/10 px-2.5 text-xs font-bold text-primary">
+									<Calendar class="size-3.5" aria-hidden="true" />
+									{dateFrom || '...'} – {dateTo || dateFrom || '...'}
+								</span>
+							{:else if dateRange === '7d'}
+								<span class="inline-flex h-8 items-center rounded-md bg-primary/10 px-2.5 text-xs font-bold text-primary">
+									7 Hari Terakhir
+								</span>
+							{/if}
+						</div>
+
+						<div class="flex items-center gap-2">
+							{#if ordersRes.refreshing}
+								<span class="text-xs font-semibold text-muted-foreground">Memuat...</span>
+							{/if}
+							<span class="hidden text-xs font-bold text-muted-foreground tabular-nums sm:inline">
+								{res.total} transaksi
+							</span>
+							<button
+								type="button"
+								disabled={exporting || res.total === 0}
+								onclick={handleExportXlsx}
+								class="inline-flex h-10 items-center gap-2 rounded-md border border-border bg-background px-3.5 text-sm font-semibold text-foreground transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
+							>
+								<Download class="size-4" aria-hidden="true" />
+								{exporting ? 'Mengekspor...' : 'Ekspor'}
+							</button>
+						</div>
+					</div>
+
+					<!-- Baris 2: Pencarian + Filter Lanjutan + Terapkan + Bersihkan -->
+					<div class="flex flex-wrap items-center gap-2">
+						<div class="relative min-w-48 flex-1 sm:max-w-72">
 							<Search
 								class="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
 								aria-hidden="true"
@@ -320,60 +463,150 @@
 								type="search"
 								aria-label="Cari antrean, kode referensi, atau nama pemesan"
 								bind:value={q}
-								oninput={() => applyFilters({ q, page: 1 })}
 								placeholder="Cari #antrean, DM-, nama..."
-								class="h-11 w-full rounded-md border border-border bg-background pr-3 pl-9 text-base text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none sm:text-sm"
+								class="h-10 w-full rounded-md border border-border bg-background pr-3 pl-9 text-sm text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
 							/>
 						</div>
-						<div class="w-44 {SELECT_COMPACT}">
-							<CustomSelect
-								id="tx-source"
-								ariaLabel="Filter sumber transaksi"
-								bind:value={sourceFilter}
-								options={SOURCE_OPTIONS}
-								onchange={(v) => applyFilters({ source: v, page: 1 })}
-							/>
+
+						<!-- Popover Filter Lanjutan -->
+						<div bind:this={advancedFilterEl} class="relative">
+							<button
+								type="button"
+								onclick={() => (advancedFilterOpen = !advancedFilterOpen)}
+								aria-expanded={advancedFilterOpen}
+								class="inline-flex h-10 items-center gap-2 rounded-md border px-3 text-sm font-semibold transition-colors {advancedFilterOpen || activeAdvancedCount > 0
+									? 'border-primary/40 bg-primary/10 text-primary'
+									: 'border-border bg-background text-foreground hover:bg-muted'}"
+							>
+								<SlidersHorizontal class="size-4" aria-hidden="true" />
+								<span>Filter Lanjutan</span>
+								{#if activeAdvancedCount > 0}
+									<span class="inline-flex size-5 items-center justify-center rounded-full bg-primary text-[11px] font-bold text-on-primary">
+										{activeAdvancedCount}
+									</span>
+								{/if}
+							</button>
+
+							{#if advancedFilterOpen}
+								<div
+									class="absolute left-0 top-full z-40 mt-2 rounded-xl border border-border bg-card p-4 shadow-lg {dateRange === 'custom'
+										? 'w-[calc(100vw-2rem)] sm:w-[600px]'
+										: 'w-[calc(100vw-2rem)] sm:w-80'}"
+								>
+									<div class="mb-3 flex items-center justify-between">
+										<p class="text-sm font-bold text-foreground">Filter Lanjutan</p>
+										<button
+											type="button"
+											onclick={() => (advancedFilterOpen = false)}
+											class="rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+											aria-label="Tutup filter lanjutan"
+										>
+											<X class="size-4" />
+										</button>
+									</div>
+
+									<div class="grid gap-3 {dateRange === 'custom' ? 'sm:grid-cols-2' : ''}">
+										<div>
+											<label for="adv-source" class="mb-1 block text-xs font-bold text-muted-foreground">
+												Sumber Transaksi
+											</label>
+											<div class={SELECT_COMPACT}>
+												<CustomSelect
+													id="adv-source"
+													ariaLabel="Semua Sumber"
+													bind:value={sourceFilter}
+													options={SOURCE_OPTIONS}
+												/>
+											</div>
+										</div>
+										<div>
+											<label for="adv-status" class="mb-1 block text-xs font-bold text-muted-foreground">
+												Status
+											</label>
+											<div class={SELECT_COMPACT}>
+												<CustomSelect
+													id="adv-status"
+													ariaLabel="Status transaksi"
+													bind:value={statusFilter}
+													options={STATUS_OPTIONS}
+												/>
+											</div>
+										</div>
+									</div>
+
+									<div class="mt-3">
+										<label for="adv-date-range" class="mb-1 block text-xs font-bold text-muted-foreground">
+											Rentang Tanggal
+										</label>
+										<div class={SELECT_COMPACT}>
+											<CustomSelect
+												id="adv-date-range"
+												ariaLabel="Rentang Tanggal"
+												bind:value={dateRange}
+												options={DATE_OPTIONS}
+												onchange={(v) => {
+													if (v !== 'custom') {
+														dateFrom = '';
+														dateTo = '';
+													}
+												}}
+											>
+												{#snippet leadingIcon()}
+													<Calendar class="size-4" aria-hidden="true" />
+												{/snippet}
+											</CustomSelect>
+										</div>
+									</div>
+
+									{#if dateRange === 'custom'}
+										<div class="mt-3">
+											<RangeCalendar
+												bind:from={dateFrom}
+												bind:to={dateTo}
+												maxDate={formatYmd(new Date())}
+											/>
+										</div>
+									{/if}
+
+									<div class="mt-4 flex items-center justify-between gap-2 border-t border-border pt-3">
+										<button
+											type="button"
+											onclick={resetFilters}
+											class="inline-flex h-9 items-center gap-1.5 rounded-md px-3 text-xs font-bold text-muted-foreground hover:bg-muted hover:text-foreground"
+										>
+											<RotateCcw class="size-3.5" aria-hidden="true" />
+											Bersihkan Filter
+										</button>
+										<button
+											type="button"
+											onclick={() => applyFilters({ page: 1 })}
+											class="inline-flex h-9 items-center rounded-md bg-primary px-4 text-xs font-bold text-on-primary transition-colors hover:bg-primary-strong"
+										>
+											Terapkan Filter
+										</button>
+									</div>
+								</div>
+							{/if}
 						</div>
+
+						<button
+							type="submit"
+							class="inline-flex h-10 items-center rounded-md bg-primary px-4 text-sm font-bold text-on-primary transition-colors hover:bg-primary-strong"
+						>
+							Terapkan Filter
+						</button>
+
 						<button
 							type="button"
-							disabled={res.items.length === 0}
-							onclick={() => handleExportCsv(res.items)}
-							class="inline-flex h-11 items-center gap-2 rounded-md border border-border bg-background px-4 text-sm font-semibold text-foreground transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
+							disabled={!hasAnyFilter}
+							onclick={resetFilters}
+							class="inline-flex h-10 items-center gap-1.5 rounded-md border border-border bg-background px-3 text-sm font-semibold text-foreground transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-45"
 						>
-							<Download class="size-4" aria-hidden="true" />
-							Ekspor CSV
+							<RotateCcw class="size-3.5" aria-hidden="true" />
+							Bersihkan Filter
 						</button>
 					</div>
 				</form>
-
-				<!-- Mobile Filters (Waktu & Status) -->
-				<div class="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3 md:hidden">
-					<div class="min-w-0 flex-1 {SELECT_COMPACT}">
-						<CustomSelect
-							id="tx-date-range"
-							ariaLabel="Filter rentang tanggal"
-							bind:value={dateRange}
-							options={DATE_OPTIONS}
-							onchange={(v) => applyFilters({ date_range: v, page: 1 })}
-						>
-							{#snippet leadingIcon()}
-								<Calendar class="size-4" aria-hidden="true" />
-							{/snippet}
-						</CustomSelect>
-					</div>
-					<div class="min-w-0 flex-1 {SELECT_COMPACT}">
-						<CustomSelect
-							id="tx-status"
-							ariaLabel="Filter status transaksi"
-							bind:value={statusFilter}
-							options={STATUS_OPTIONS}
-							onchange={(v) => applyFilters({ status: v, page: 1 })}
-						/>
-					</div>
-					<p class="w-full text-xs font-bold text-muted-foreground tabular-nums">
-						{res.total} transaksi
-					</p>
-				</div>
 
 				{#if res.items.length === 0}
 					<div class="px-4 py-12 text-center font-display text-base font-bold text-muted-foreground">
@@ -381,140 +614,23 @@
 					</div>
 				{:else}
 					<!-- TABLET & DESKTOP (>=768px) -->
-					<div class="hidden md:block">
+					<div class="hidden md:block {ordersRes.refreshing ? 'opacity-65 transition-opacity' : ''}">
 						<table class="w-full table-fixed border-collapse text-left text-sm">
 							<thead>
 								<tr class="border-b border-border bg-background text-xs font-extrabold text-muted-foreground uppercase">
 									<th class="w-[17%] px-4 py-3">Antrean</th>
-									<th class="w-[14%] px-3 py-2">
-										<div bind:this={timeFilterEl} class="relative inline-block normal-case">
-											<button
-												type="button"
-												onclick={() => {
-													timeFilterOpen = !timeFilterOpen;
-													statusFilterOpen = false;
-												}}
-												aria-haspopup="listbox"
-												aria-expanded={timeFilterOpen}
-												class="-ml-2 inline-flex h-11 items-center gap-2 rounded-md px-2 text-xs font-extrabold tracking-normal uppercase transition-colors hover:bg-muted {timeFilterOpen
-													? 'bg-muted text-foreground'
-													: ''}"
-											>
-												Waktu
-												<ChevronDown
-													class="size-3.5 transition-transform duration-150 {timeFilterOpen
-														? 'rotate-180'
-														: ''}"
-													aria-hidden="true"
-												/>
-											</button>
-											{#if timeFilterOpen}
-												<ul
-													role="listbox"
-													aria-label="Pilihan Waktu"
-													class="absolute top-full left-0 z-40 mt-1 w-48 rounded-lg border border-border bg-card p-1 shadow-sm"
-												>
-													{#each DATE_OPTIONS as opt (opt.value)}
-														{@const selected = opt.value === dateRange}
-														<li>
-															<button
-																type="button"
-																role="option"
-																aria-selected={selected}
-																onclick={() => {
-																	timeFilterOpen = false;
-																	applyFilters({ date_range: opt.value, page: 1 });
-																}}
-																class="flex min-h-11 w-full items-center justify-between gap-2 rounded-md px-3 text-left text-sm font-semibold normal-case transition-colors {selected
-																	? 'bg-primary/10 text-primary'
-																	: 'text-foreground hover:bg-background'}"
-															>
-																{opt.label}
-																{#if selected}
-																	<Check class="size-4 shrink-0" strokeWidth={3} aria-hidden="true" />
-																{/if}
-															</button>
-														</li>
-													{/each}
-												</ul>
-											{/if}
-										</div>
-									</th>
+									<th class="w-[14%] px-3 py-3">Waktu</th>
 									<th class="w-[19%] px-3 py-3">Pemesan</th>
 									<th class="hidden px-3 py-3 xl:table-cell">Item</th>
-									<th class="w-[16%] px-3 py-3 text-right">Total</th>
-									<th class="w-[12%] px-3 py-2">
-										<div bind:this={statusFilterEl} class="relative inline-block normal-case">
-											<button
-												type="button"
-												onclick={() => {
-													statusFilterOpen = !statusFilterOpen;
-													timeFilterOpen = false;
-												}}
-												aria-haspopup="listbox"
-												aria-expanded={statusFilterOpen}
-												class="-ml-2 inline-flex h-11 items-center gap-2 rounded-md px-2 text-xs font-extrabold tracking-normal uppercase transition-colors hover:bg-muted {statusFilterOpen
-													? 'bg-muted text-foreground'
-													: ''}"
-											>
-												Status
-												<ChevronDown
-													class="size-3.5 transition-transform duration-150 {statusFilterOpen
-														? 'rotate-180'
-														: ''}"
-													aria-hidden="true"
-												/>
-											</button>
-											{#if statusFilterOpen}
-												<ul
-													role="listbox"
-													aria-label="Pilihan Status"
-													class="absolute top-full left-0 z-40 mt-1 w-48 rounded-lg border border-border bg-card p-1 shadow-sm"
-												>
-													{#each STATUS_OPTIONS as opt (opt.value)}
-														{@const selected = opt.value === statusFilter}
-														<li>
-															<button
-																type="button"
-																role="option"
-																aria-selected={selected}
-																onclick={() => {
-																	statusFilterOpen = false;
-																	applyFilters({ status: opt.value, page: 1 });
-																}}
-																class="flex min-h-11 w-full items-center justify-between gap-2 rounded-md px-3 text-left text-sm font-semibold normal-case transition-colors {selected
-																	? 'bg-primary/10 text-primary'
-																	: 'text-foreground hover:bg-background'}"
-															>
-																{opt.label}
-																{#if selected}
-																	<Check class="size-4 shrink-0" strokeWidth={3} aria-hidden="true" />
-																{/if}
-															</button>
-														</li>
-													{/each}
-												</ul>
-											{/if}
-										</div>
-									</th>
-									<th class="w-40 px-3 py-3 text-right">
-										<span class="text-xs font-bold tracking-normal whitespace-nowrap text-muted-foreground normal-case tabular-nums">
-											{res.total} transaksi
-										</span>
-										<span class="sr-only"> · Detail</span>
-									</th>
+									<th class="w-[18%] px-3 py-3 text-right">Total</th>
+									<th class="w-[12%] px-3 py-3">Status</th>
+									<th class="w-28 px-3 py-3 text-right">Detail</th>
 								</tr>
 							</thead>
 							<tbody class="divide-y divide-border">
 								{#each res.items as o (o.id)}
 									{@const cancelled = o.status === 'cancelled'}
-									<tr
-										onclick={() => {
-											detailOrder = o;
-											zoomOpen = false;
-										}}
-										class="cursor-pointer transition-colors hover:bg-background"
-									>
+									<tr class="transition-colors hover:bg-background/60">
 										<td class="px-4 py-3 align-top tabular-nums">
 											<span class="font-display text-base font-bold text-foreground">
 												#{queueLabel(o.queue_number)}
@@ -550,7 +666,11 @@
 											<span class="block truncate text-xs font-bold text-muted-foreground">
 												{o.pay_method === 'cash' ? 'Tunai' : 'QRIS'}
 												{#if !cancelled}
-													<span class="text-done"> · +{rupiah(o.profit_cents)}</span>
+													{#if o.profit_mode === 'DAILY_PURCHASE'}
+														<span class="text-muted-foreground"> · Belanja Harian</span>
+													{:else}
+														<span class="text-done"> · +{rupiah(o.profit_cents)}</span>
+													{/if}
 												{/if}
 											</span>
 										</td>
@@ -566,8 +686,7 @@
 										<td class="px-3 py-2 text-right align-top">
 											<button
 												type="button"
-												onclick={(e) => {
-													e.stopPropagation();
+												onclick={() => {
 													detailOrder = o;
 													zoomOpen = false;
 												}}
@@ -584,28 +703,21 @@
 					</div>
 
 					<!-- MOBILE (<768px) -->
-					<div class="md:hidden">
+					<div class="md:hidden {ordersRes.refreshing ? 'opacity-65 transition-opacity' : ''}">
 						<ul class="divide-y divide-border">
 							{#each res.items as o (o.id)}
 								{@const cancelled = o.status === 'cancelled'}
-								<li>
-									<button
-										type="button"
-										onclick={() => {
-											detailOrder = o;
-											zoomOpen = false;
-										}}
-										class="flex w-full flex-col gap-2 px-4 py-3 text-left transition-colors active:bg-background"
-									>
-										<div class="flex items-center justify-between gap-2">
-											<div class="flex min-w-0 items-baseline gap-2">
-												<span class="shrink-0 font-display text-lg font-bold text-foreground tabular-nums">
-													#{queueLabel(o.queue_number)}
-												</span>
-												<span class="truncate font-display text-base font-bold text-foreground">
-													{o.customer_name}
-												</span>
-											</div>
+								<li class="flex flex-col gap-2 px-4 py-3 text-left">
+									<div class="flex items-center justify-between gap-2">
+										<div class="flex min-w-0 items-baseline gap-2">
+											<span class="shrink-0 font-display text-lg font-bold text-foreground tabular-nums">
+												#{queueLabel(o.queue_number)}
+											</span>
+											<span class="truncate font-display text-base font-bold text-foreground">
+												{o.customer_name}
+											</span>
+										</div>
+										<div class="flex items-center gap-1.5">
 											<span
 												class="inline-block rounded-md px-2 py-0.5 text-xs font-extrabold whitespace-nowrap {cancelled
 													? 'bg-primary/10 text-primary-strong'
@@ -613,31 +725,48 @@
 											>
 												{cancelled ? 'Dibatalkan' : 'Selesai'}
 											</span>
-										</div>
-										<p class="truncate text-xs font-semibold text-muted-foreground tabular-nums">
-											{o.source === 'qr' ? 'Online QR' : 'Kasir POS'} · {locationOf(o)} · {dateTimeOf(o.created_at)}
-										</p>
-										<p class="line-clamp-1 text-xs font-semibold text-muted-foreground">
-											{o.lines.map((l) => `${l.qty}× ${lineLabel(l)}`).join(', ')}
-										</p>
-										<div class="flex items-baseline justify-between gap-2 tabular-nums">
-											<span
-												class="font-display text-base font-bold {cancelled
-													? 'text-muted-foreground line-through'
-													: 'text-foreground'}"
+											<button
+												type="button"
+												onclick={() => {
+													detailOrder = o;
+													zoomOpen = false;
+												}}
+												class="inline-grid size-9 place-items-center rounded-lg text-primary transition-colors hover:bg-primary/10"
+												aria-label="Detail transaksi #{queueLabel(o.queue_number)} {o.customer_name}"
 											>
-												{rupiah(o.total_cents)}
-												<span class="ml-2 text-xs font-bold text-muted-foreground">
-													{o.pay_method === 'cash' ? 'Tunai' : 'QRIS'}
-												</span>
+												<Eye class="size-4" aria-hidden="true" />
+											</button>
+										</div>
+									</div>
+									<p class="truncate text-xs font-semibold text-muted-foreground tabular-nums">
+										{o.source === 'qr' ? 'Online QR' : 'Kasir POS'} · {locationOf(o)} · {dateTimeOf(o.created_at)}
+									</p>
+									<p class="line-clamp-1 text-xs font-semibold text-muted-foreground">
+										{o.lines.map((l) => `${l.qty}× ${lineLabel(l)}`).join(', ')}
+									</p>
+									<div class="flex items-baseline justify-between gap-2 tabular-nums">
+										<span
+											class="font-display text-base font-bold {cancelled
+												? 'text-muted-foreground line-through'
+												: 'text-foreground'}"
+										>
+											{rupiah(o.total_cents)}
+											<span class="ml-2 text-xs font-bold text-muted-foreground">
+												{o.pay_method === 'cash' ? 'Tunai' : 'QRIS'}
 											</span>
-											{#if !cancelled}
+										</span>
+										{#if !cancelled}
+											{#if o.profit_mode === 'DAILY_PURCHASE'}
+												<span class="text-xs font-semibold text-muted-foreground">
+													Mode Belanja Harian
+												</span>
+											{:else}
 												<span class="text-xs font-bold text-done">
 													+{rupiah(o.profit_cents)}
 												</span>
 											{/if}
-										</div>
-									</button>
+										{/if}
+									</div>
 								</li>
 							{/each}
 						</ul>
@@ -716,8 +845,8 @@
 						</p>
 						<dl class="mt-4 space-y-2 rounded-lg border border-border bg-muted/50 p-3.5 text-sm tabular-nums">
 							<div class="flex items-baseline justify-between gap-3">
-								<dt class="text-muted-foreground">Transaksi Selesai (halaman ini)</dt>
-								<dd class="text-right font-bold text-foreground">{doneItems.length} transaksi</dd>
+								<dt class="text-muted-foreground">Transaksi Selesai (sesuai filter)</dt>
+								<dd class="text-right font-bold text-foreground">{doneCount} transaksi</dd>
 							</div>
 							<div class="flex items-baseline justify-between gap-3">
 								<dt class="text-muted-foreground">Tarif per Item</dt>
@@ -889,16 +1018,22 @@
 						<p class="mb-2 font-extrabold text-muted-foreground uppercase">
 							Kalkulasi Internal Owner
 						</p>
-						<div class="flex justify-between">
-							<span class="text-muted-foreground">Estimasi Modal Bahan (HPP)</span>
-							<span class="font-bold text-foreground">{rupiah(o.hpp_cents)}</span>
-						</div>
-						<div class="mt-1 flex justify-between">
-							<span class="text-muted-foreground">Keuntungan Bersih</span>
-							<span class="font-display text-sm font-bold text-done">
-								+{rupiah(o.profit_cents)}
-							</span>
-						</div>
+						{#if o.profit_mode === 'DAILY_PURCHASE'}
+							<p class="text-xs font-semibold text-muted-foreground">
+								Transaksi ini dicatat dengan <strong class="text-foreground">Mode Belanja Harian</strong>. Laba kotor dihitung di level harian berdasarkan omzet dikurangi total biaya belanja modal pada tanggal pembukuan.
+							</p>
+						{:else}
+							<div class="flex justify-between">
+								<span class="text-muted-foreground">Estimasi Modal Bahan (HPP)</span>
+								<span class="font-bold text-foreground">{rupiah(o.hpp_cents)}</span>
+							</div>
+							<div class="mt-1 flex justify-between">
+								<span class="text-muted-foreground">Keuntungan Bersih</span>
+								<span class="font-display text-sm font-bold text-done">
+									+{rupiah(o.profit_cents)}
+								</span>
+							</div>
+						{/if}
 					</div>
 				{/if}
 

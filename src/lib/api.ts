@@ -13,10 +13,10 @@ export class ApiError extends Error {
 	}
 }
 
-export async function apiFetch<T>(
+async function authorizedFetch(
 	path: string,
 	options: RequestInit & { auth?: boolean; fetchFn?: typeof fetch } = {}
-): Promise<T> {
+): Promise<Response> {
 	const { auth = false, fetchFn = fetch, headers, ...rest } = options;
 	const hdrs = new Headers(headers);
 
@@ -62,7 +62,29 @@ export async function apiFetch<T>(
 		throw new ApiError(errMsg, res.status, code);
 	}
 
+	return res;
+}
+
+export async function apiFetch<T>(
+	path: string,
+	options: RequestInit & { auth?: boolean; fetchFn?: typeof fetch } = {}
+): Promise<T> {
+	const res = await authorizedFetch(path, options);
 	return res.json() as Promise<T>;
+}
+
+/** Downloads a binary file (e.g., Excel export) using authenticated fetch with token refresh. */
+export async function apiDownloadBlob(
+	path: string,
+	options: RequestInit & { auth?: boolean; fetchFn?: typeof fetch } = {}
+): Promise<{ blob: Blob; filename?: string }> {
+	const res = await authorizedFetch(path, { auth: true, ...options });
+	const disposition = res.headers.get('content-disposition') ?? '';
+	const match = /filename="?([^";]+)"?/i.exec(disposition);
+	return {
+		blob: await res.blob(),
+		filename: match?.[1]
+	};
 }
 
 export async function uploadFileToPresignedUrl(

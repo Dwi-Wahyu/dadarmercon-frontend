@@ -277,8 +277,8 @@
 			});
 			selectedOrderId = null;
 			drawerMode = 'default';
-			await Promise.all([invalidate('app:orders'), invalidate('app:owner-badges')]);
 			toast.success(successMsg);
+			await Promise.all([invalidate('app:orders'), invalidate('app:owner-badges')]);
 		} catch (err) {
 			toast.error(err instanceof ApiError ? err.message : 'Gagal memperbarui status.');
 		} finally {
@@ -294,8 +294,8 @@
 				auth: true,
 				body: JSON.stringify({ extra_minutes: extraMinutes })
 			});
-			await invalidate('app:orders');
 			toast.success(`ETA ditambah +${extraMinutes} menit.`);
+			await invalidate('app:orders');
 		} catch (err) {
 			toast.error(err instanceof ApiError ? err.message : 'Gagal menambah ETA.');
 		} finally {
@@ -1080,7 +1080,9 @@
 										o.id,
 										o.payment_status === 'paid' ? 'start_cooking' : 'verify_payment',
 										{},
-										`Pembayaran #${queueLabel(o.queue_number)} terverifikasi — pesanan masuk Sedang Dikerjakan.`
+										o.payment_status === 'paid'
+											? `Pesanan #${queueLabel(o.queue_number)} mulai dimasak.`
+											: `Pembayaran #${queueLabel(o.queue_number)} terverifikasi — pesanan masuk Sedang Dikerjakan.`
 									)}
 								class="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl bg-done px-5 font-display text-base font-semibold text-white shadow-[0_4px_0_0_#14532d] transition-[transform,box-shadow,background-color] duration-150 hover:bg-[#166534] active:translate-y-[3px] active:shadow-[0_1px_0_0_#14532d] disabled:opacity-60 sm:text-lg"
 							>

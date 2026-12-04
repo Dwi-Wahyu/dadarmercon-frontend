@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { goto, invalidateAll } from '$app/navigation';
-	import { ArrowRight, FlaskConical, Loader2, Power } from 'lucide-svelte';
+	import { ArrowRight, FlaskConical, Loader2, Lock, Power } from 'lucide-svelte';
 	import Skeleton from '$lib/components/Skeleton.svelte';
 	import { apiFetch, ApiError } from '$lib/api';
 	import { rupiah } from '$lib/format';
@@ -8,21 +8,14 @@
 
 	let { data } = $props();
 
-	let feePerQty = $state(500);
-	let freeThreshold = $state(5);
-	let overdueDays = $state(7);
 	let isTrial = $state(false);
 	let cfgInit = $state(false);
-	let savingCfg = $state(false);
 	let togglingTrial = $state(false);
 
 	$effect(() => {
 		data.platformConfig.then((c) => {
 			if (c && !cfgInit) {
 				cfgInit = true;
-				feePerQty = c.fee_per_qty_cents;
-				freeThreshold = c.free_threshold_qty;
-				overdueDays = c.overdue_after_days;
 				isTrial = c.is_trial;
 			}
 		});
@@ -47,29 +40,6 @@
 			globalToast.error(err instanceof ApiError ? err.message : 'Gagal mengubah status Mode Trial.');
 		} finally {
 			togglingTrial = false;
-		}
-	}
-
-	async function savePlatformConfig(e: Event) {
-		e.preventDefault();
-		savingCfg = true;
-		try {
-			await apiFetch('/api/superadmin/config', {
-				method: 'PATCH',
-				auth: true,
-				body: JSON.stringify({
-					fee_per_qty_cents: Number(feePerQty),
-					free_threshold_qty: Number(freeThreshold),
-					overdue_after_days: Number(overdueDays),
-					is_trial: isTrial
-				})
-			});
-			await invalidateAll();
-			globalToast.success('Tarif platform disimpan.');
-		} catch (err) {
-			globalToast.error(err instanceof ApiError ? err.message : 'Gagal menyimpan konfigurasi.');
-		} finally {
-			savingCfg = false;
 		}
 	}
 </script>
@@ -106,8 +76,6 @@
 			</div>
 		</div>
 
-
-
 		{#await data.analytics}
 			<Skeleton variant="kpi" count={4} />
 			<Skeleton variant="card" count={2} />
@@ -135,13 +103,13 @@
 							<p class="mt-0.5 font-medium opacity-85">
 								{stats.is_trial
 									? 'Tagihan layanan digratiskan (Rp 0), namun simulasi komisi tetap dicatat untuk evaluasi.'
-									: 'Komisi layanan harian dihitung dan ditagihkan normal sesuai konfigurasi tarif.'}
+									: 'Komisi layanan harian dihitung dan ditagihkan normal (Rp500/qty, gratis jika > 5 qty per order).'}
 							</p>
 						</div>
 					</div>
 					<button
 						type="button"
-						disabled={togglingTrial || savingCfg}
+						disabled={togglingTrial}
 						onclick={() => toggleTrialMode(!stats.is_trial)}
 						class="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl px-3.5 text-xs font-extrabold transition disabled:opacity-50 {stats.is_trial
 							? 'bg-amber-900 text-white hover:bg-amber-950'
@@ -155,6 +123,7 @@
 						<span>{stats.is_trial ? 'Nonaktifkan Mode Trial' : 'Nyalakan Mode Trial'}</span>
 					</button>
 				</div>
+
 				<div class="grid grid-cols-2 gap-3 sm:grid-cols-4">
 					<div class="rounded-2xl border border-border bg-card p-4 shadow-sm">
 						<p class="text-xs font-bold text-muted-foreground">Komisi Hari Ini</p>
@@ -252,43 +221,104 @@
 			{/if}
 		{/await}
 
-		<!-- Platform Config -->
+		<!-- Platform Config (Fixed Fee Scheme, Trial Toggle Active) -->
 		{#await data.platformConfig then cfg}
 			{#if cfg}
-				<form onsubmit={savePlatformConfig} class="rounded-3xl border border-border bg-card p-5 shadow-sm">
+				<section class="rounded-3xl border border-border bg-card p-5 shadow-sm">
 					<div class="flex flex-wrap items-center justify-between gap-2">
-						<h2 class="font-display text-lg font-bold">Konfigurasi Tarif Platform</h2>
+						<div class="flex items-center gap-2">
+							<h2 class="font-display text-lg font-bold">Konfigurasi Tarif Platform</h2>
+							<span class="inline-flex items-center gap-1 rounded-full bg-muted px-2.5 py-0.5 text-xs font-bold text-muted-foreground">
+								<Lock class="size-3" aria-hidden="true" />
+								Skema Tetap
+							</span>
+						</div>
 						<span class="rounded-full bg-background px-3 py-1 text-xs font-bold text-muted-foreground">
 							Siklus: {cfg.billing_period === 'daily' ? 'Harian' : cfg.billing_period}
 						</span>
 					</div>
+
+					<p class="mt-2 rounded-xl border border-border bg-background px-3.5 py-2.5 text-xs font-semibold text-muted-foreground">
+						Skema biaya layanan ditetapkan tetap: <strong class="text-foreground">Rp500 per qty produk</strong> dan
+						<strong class="text-foreground">gratis komisi jika dalam 1 order total qty melebihi 5</strong>. Anda tetap dapat mengaktifkan atau menonaktifkan Mode Trial di bawah.
+					</p>
+
 					<div class="mt-4 grid gap-4 sm:grid-cols-3">
 						<div>
-							<label for="pc-fee" class="text-xs font-bold">Biaya per Qty (Rp)</label>
-							<input id="pc-fee" type="number" min="0" bind:value={feePerQty} class="mt-1 min-h-10 w-full rounded-xl border border-border px-3 text-sm" />
+							<label for="pc-fee" class="text-xs font-bold text-muted-foreground">Biaya per Qty (Rp)</label>
+							<input
+								id="pc-fee"
+								type="number"
+								value={500}
+								disabled
+								readonly
+								class="mt-1 min-h-10 w-full cursor-not-allowed rounded-xl border border-border bg-muted/60 px-3 text-sm font-bold text-muted-foreground"
+							/>
 						</div>
 						<div>
-							<label for="pc-th" class="text-xs font-bold">Batas Gratis (qty &gt; nilai ini gratis)</label>
-							<input id="pc-th" type="number" min="1" bind:value={freeThreshold} class="mt-1 min-h-10 w-full rounded-xl border border-border px-3 text-sm" />
+							<label for="pc-th" class="text-xs font-bold text-muted-foreground">Batas Gratis (qty &gt; nilai ini gratis)</label>
+							<input
+								id="pc-th"
+								type="number"
+								value={5}
+								disabled
+								readonly
+								class="mt-1 min-h-10 w-full cursor-not-allowed rounded-xl border border-border bg-muted/60 px-3 text-sm font-bold text-muted-foreground"
+							/>
 						</div>
 						<div>
-							<label for="pc-od" class="text-xs font-bold">Jatuh Tempo Overdue (hari)</label>
-							<input id="pc-od" type="number" min="1" bind:value={overdueDays} class="mt-1 min-h-10 w-full rounded-xl border border-border px-3 text-sm" />
+							<label for="pc-od" class="text-xs font-bold text-muted-foreground">Jatuh Tempo Overdue (hari)</label>
+							<input
+								id="pc-od"
+								type="number"
+								value={cfg.overdue_after_days}
+								disabled
+								readonly
+								class="mt-1 min-h-10 w-full cursor-not-allowed rounded-xl border border-border bg-muted/60 px-3 text-sm font-bold text-muted-foreground"
+							/>
 						</div>
 					</div>
-					<label class="mt-4 flex cursor-pointer items-center gap-2.5 rounded-xl border border-border bg-background px-3.5 py-2.5 text-xs font-bold">
-						<input type="checkbox" bind:checked={isTrial} class="size-4 accent-primary" />
-						<span>Aktifkan Mode Uji Coba (Biaya layanan 100% digratiskan, simulasi tetap tercatat)</span>
-					</label>
+
+					<div class="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-background px-3.5 py-2.5">
+						<div class="text-xs">
+							<p class="font-bold text-foreground">Mode Uji Coba (Trial)</p>
+							<p class="text-muted-foreground">Biaya layanan 100% digratiskan, simulasi tetap tercatat.</p>
+						</div>
+						<button
+							type="button"
+							role="switch"
+							aria-checked={isTrial}
+							disabled={togglingTrial}
+							onclick={() => toggleTrialMode(!isTrial)}
+							class="inline-flex h-10 items-center gap-2 rounded-xl px-3 text-xs font-extrabold transition disabled:opacity-50"
+						>
+							{#if togglingTrial}
+								<Loader2 class="size-4 animate-spin text-muted-foreground" aria-hidden="true" />
+							{/if}
+							<span
+								class="relative inline-flex h-7 w-12 shrink-0 items-center rounded-full p-0.5 transition-colors {isTrial
+									? 'bg-done'
+									: 'bg-muted-foreground/45'}"
+							>
+								<span
+									class="size-6 rounded-full bg-white shadow transition-transform {isTrial
+										? 'translate-x-5'
+										: 'translate-x-0'}"
+								></span>
+							</span>
+							<span>{isTrial ? 'Aktif' : 'Nonaktif'}</span>
+						</button>
+					</div>
+
 					<button
-						type="submit"
-						disabled={savingCfg}
-						class="mt-4 inline-flex min-h-10 items-center gap-2 rounded-xl bg-foreground px-4 text-xs font-extrabold text-white"
+						type="button"
+						disabled
+						class="mt-4 inline-flex min-h-10 cursor-not-allowed items-center gap-2 rounded-xl bg-muted px-4 text-xs font-extrabold text-muted-foreground"
 					>
-						{#if savingCfg}<Loader2 class="size-4 animate-spin" />{/if}
-						<span>Simpan Tarif</span>
+						<Lock class="size-3.5" aria-hidden="true" />
+						<span>Simpan Tarif (Dinonaktifkan)</span>
 					</button>
-				</form>
+				</section>
 			{/if}
 		{/await}
 	</div>
