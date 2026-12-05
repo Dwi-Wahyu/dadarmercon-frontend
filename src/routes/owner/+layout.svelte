@@ -48,9 +48,15 @@
 	);
 	let isFocusMode = $derived($ownerFocusMode && isFocusRoute);
 
+	const STALE_EVENT_MS = 5 * 60_000;
 	const toastedOrderIds = new Set<string>();
 	const toastedDisputeIds = new Set<string>();
 	let badgesSeeded = false;
+
+	function isStaleEvent(tsMs: number | null | undefined): boolean {
+		if (!tsMs || tsMs <= 0) return false;
+		return Date.now() - tsMs > STALE_EVENT_MS;
+	}
 
 	function triggerIncomingToast(opts: {
 		orderId: string;
@@ -151,7 +157,11 @@
 			const isOwnPosSubmit =
 				msg.event === 'order.created' && page.url.pathname === '/owner/pos';
 
-			if ((isClaimedOrder || (isPaidOrder && !isOwnPosSubmit)) && orderId) {
+			if (
+				(isClaimedOrder || (isPaidOrder && !isOwnPosSubmit)) &&
+				orderId &&
+				!isStaleEvent(msg.ts)
+			) {
 				triggerIncomingToast({
 					orderId,
 					queueNumber: typeof payload.queue_number === 'number' ? payload.queue_number : 0,
@@ -164,7 +174,7 @@
 
 			if (msg.event === 'dispute.updated') {
 				const disputeId = typeof payload.dispute_id === 'string' ? payload.dispute_id : null;
-				if (payload.status === 'open' && disputeId) {
+				if (payload.status === 'open' && disputeId && !isStaleEvent(msg.ts)) {
 					if (deviceSoundActive) {
 						playNotificationChime('proof');
 					}
@@ -176,7 +186,7 @@
 							typeof payload.customer_name === 'string' ? payload.customer_name : 'Pelanggan',
 						amountCents: typeof payload.amount_cents === 'number' ? payload.amount_cents : 0
 					});
-				} else if (disputeId) {
+				} else if (disputeId && payload.status !== 'open') {
 					toast.dismissByTag(`dispute:${disputeId}`);
 				}
 			}
@@ -251,9 +261,12 @@
 			toastedDisputeIds.clear();
 			return;
 		}
-		const list = badgesRes.data?.waitingOrders;
-		const disputeList = badgesRes.data?.openDisputeItems ?? [];
-		if (!list) return;
+		const badgeData = badgesRes.data;
+		if (!badgeData || !badgeData.ready || badgesRes.loading || badgesRes.refreshing) {
+			return;
+		}
+		const list = badgeData.waitingOrders;
+		const disputeList = badgeData.openDisputeItems ?? [];
 		if (!badgesSeeded) {
 			for (const o of list) toastedOrderIds.add(o.id);
 			for (const d of disputeList) toastedDisputeIds.add(d.id);
@@ -287,6 +300,11 @@
 				!toastedOrderIds.has(o.id) &&
 				(o.payment_status === 'claimed' || (o.payment_status === 'paid' && o.source === 'pos'))
 			) {
+				const eventTs = o.proof_at ?? o.updated_at ?? o.created_at;
+				if (isStaleEvent(eventTs)) {
+					toastedOrderIds.add(o.id);
+					continue;
+				}
 				triggerIncomingToast({
 					orderId: o.id,
 					queueNumber: o.queue_number,
@@ -299,6 +317,11 @@
 
 		for (const d of disputeList) {
 			if (!toastedDisputeIds.has(d.id)) {
+				const eventTs = d.created_at ?? d.updated_at;
+				if (isStaleEvent(eventTs)) {
+					toastedDisputeIds.add(d.id);
+					continue;
+				}
 				triggerDisputeToast({
 					disputeId: d.id,
 					type: d.type,

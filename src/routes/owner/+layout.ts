@@ -9,16 +9,34 @@ import type { LayoutLoad } from './$types';
 export const ssr = false;
 
 export type OwnerBadges = {
+	ready: boolean;
 	verifyCount: number;
 	openDisputes: number;
 	pendingReviews: number;
 	waitingOrders: Pick<
 		AdminOrder,
-		'id' | 'queue_number' | 'customer_name' | 'total_cents' | 'payment_status' | 'status' | 'source'
+		| 'id'
+		| 'queue_number'
+		| 'customer_name'
+		| 'total_cents'
+		| 'payment_status'
+		| 'status'
+		| 'source'
+		| 'created_at'
+		| 'updated_at'
+		| 'proof_at'
 	>[];
 	openDisputeItems: Pick<
 		AdminDispute,
-		'id' | 'order_id' | 'queue_number' | 'customer_name' | 'type' | 'status' | 'amount_cents'
+		| 'id'
+		| 'order_id'
+		| 'queue_number'
+		| 'customer_name'
+		| 'type'
+		| 'status'
+		| 'amount_cents'
+		| 'created_at'
+		| 'updated_at'
 	>[];
 };
 
@@ -33,6 +51,7 @@ export const load: LayoutLoad = async ({ fetch, url, depends }) => {
 		return {
 			adminConfig: Promise.resolve(null as AdminConfig | null),
 			badges: Promise.resolve({
+				ready: false,
 				verifyCount: 0,
 				openDisputes: 0,
 				pendingReviews: 0,
@@ -73,7 +92,10 @@ export const load: LayoutLoad = async ({ fetch, url, depends }) => {
 				total_cents: o.total_cents,
 				payment_status: o.payment_status,
 				status: o.status,
-				source: o.source
+				source: o.source,
+				created_at: o.created_at,
+				updated_at: o.updated_at,
+				proof_at: o.proof_at
 			}));
 		const openDisputeItems = dispRes.items
 			.filter((d) => d.status === 'open')
@@ -84,9 +106,12 @@ export const load: LayoutLoad = async ({ fetch, url, depends }) => {
 				customer_name: d.customer_name,
 				type: d.type,
 				status: d.status,
-				amount_cents: d.amount_cents
+				amount_cents: d.amount_cents,
+				created_at: d.created_at,
+				updated_at: d.updated_at
 			}));
 		return {
+			ready: true,
 			verifyCount: waitingOrders.length,
 			openDisputes: dispRes.items.filter(
 				(d) =>
