@@ -4,6 +4,7 @@
 	import Skeleton from '$lib/components/Skeleton.svelte';
 	import { createAsyncResource } from '$lib/async.svelte';
 	import { apiFetch, ApiError } from '$lib/api';
+	import { swipeHorizontal } from '$lib/drawer';
 	import { dateTimeOf } from '$lib/format';
 	import { toast } from '$lib/toast.svelte';
 	import type { AdminReview, ReviewStatus } from '$lib/types';
@@ -32,10 +33,18 @@
 		'inline-flex h-11 items-center gap-2 rounded-md border border-border bg-background px-3 text-sm font-semibold text-foreground transition-colors hover:bg-muted disabled:opacity-50';
 
 	let tab = $state<Tab>('all');
+	const tabIdx = $derived(Math.max(0, TABS.findIndex((t) => t.id === tab)));
+	let contentEl: HTMLDivElement | undefined = $state();
+	const tabBtnEls: Partial<Record<Tab, HTMLButtonElement>> = {};
 	let replyingId = $state<string | null>(null);
 	let replyText = $state('');
 	let busyId = $state<string | null>(null);
 	let busyAction = $state<string | null>(null);
+
+	function selectTab(next: Tab) {
+		tab = next;
+		tabBtnEls[next]?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+	}
 
 	async function patchReview(
 		rev: AdminReview,
@@ -78,8 +87,22 @@
 	</span>
 {/snippet}
 
-<main class="flex-1 bg-background px-4 py-4 md:min-h-0 md:overflow-y-auto lg:px-6">
-	<div class="mx-auto flex w-full max-w-7xl flex-col gap-3">
+<main
+	use:swipeHorizontal={{
+		allowLeft: tabIdx < TABS.length - 1,
+		allowRight: tabIdx > 0,
+		disabled: () => replyingId !== null,
+		translateTarget: () => contentEl,
+		onSwipeLeft: () => {
+			if (tabIdx < TABS.length - 1) selectTab(TABS[tabIdx + 1].id);
+		},
+		onSwipeRight: () => {
+			if (tabIdx > 0) selectTab(TABS[tabIdx - 1].id);
+		}
+	}}
+	class="flex-1 touch-pan-y overflow-x-hidden bg-background px-4 py-4 md:min-h-0 md:overflow-y-auto lg:px-6"
+>
+	<div bind:this={contentEl} class="mx-auto flex w-full max-w-7xl flex-col gap-3 will-change-transform">
 		{#if reviewsRes.loading}
 			<Skeleton variant="card" count={3} />
 		{:else if reviewsRes.error}
@@ -134,14 +157,16 @@
 			<div
 				role="tablist"
 				aria-label="Filter testimoni"
+				data-no-page-swipe
 				class="no-scrollbar flex w-full gap-0.5 overflow-x-auto rounded-lg bg-card p-0.5 ring-1 ring-border sm:w-fit"
 			>
 				{#each TABS as t (t.id)}
 					<button
+						bind:this={tabBtnEls[t.id]}
 						type="button"
 						role="tab"
 						aria-selected={tab === t.id}
-						onclick={() => (tab = t.id)}
+						onclick={() => selectTab(t.id)}
 						class="min-h-11 shrink-0 rounded-md px-4 font-display text-sm font-semibold whitespace-nowrap transition-colors {tab ===
 						t.id
 							? 'bg-primary text-on-primary'

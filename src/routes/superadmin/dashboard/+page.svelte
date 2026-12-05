@@ -1,47 +1,10 @@
 <script lang="ts">
-	import { goto, invalidateAll } from '$app/navigation';
-	import { ArrowRight, FlaskConical, Loader2, Lock, Power } from 'lucide-svelte';
+	import { goto } from '$app/navigation';
+	import { ArrowRight, FlaskConical, Lock } from 'lucide-svelte';
 	import Skeleton from '$lib/components/Skeleton.svelte';
-	import { apiFetch, ApiError } from '$lib/api';
 	import { rupiah } from '$lib/format';
-	import { toast as globalToast } from '$lib/toast.svelte';
 
 	let { data } = $props();
-
-	let isTrial = $state(false);
-	let cfgInit = $state(false);
-	let togglingTrial = $state(false);
-
-	$effect(() => {
-		data.platformConfig.then((c) => {
-			if (c && !cfgInit) {
-				cfgInit = true;
-				isTrial = c.is_trial;
-			}
-		});
-	});
-
-	async function toggleTrialMode(nextTrial: boolean) {
-		togglingTrial = true;
-		try {
-			await apiFetch('/api/superadmin/config', {
-				method: 'PATCH',
-				auth: true,
-				body: JSON.stringify({ is_trial: nextTrial })
-			});
-			isTrial = nextTrial;
-			await invalidateAll();
-			globalToast.success(
-				nextTrial
-					? 'Mode Uji Coba (Trial) diaktifkan. Tagihan layanan digratiskan (Rp 0).'
-					: 'Mode Uji Coba (Trial) dinonaktifkan. Penagihan komisi normal aktif.'
-			);
-		} catch (err) {
-			globalToast.error(err instanceof ApiError ? err.message : 'Gagal mengubah status Mode Trial.');
-		} finally {
-			togglingTrial = false;
-		}
-	}
 </script>
 
 <main class="flex-1 p-4 lg:p-6">
@@ -98,7 +61,7 @@
 							<p class="font-extrabold">
 								{stats.is_trial
 									? 'Mode Uji Coba Aktif'
-									: 'Mode Penagihan Normal Aktif (Trial Nonaktif)'}
+									: 'Mode Penagihan Normal Aktif'}
 							</p>
 							<p class="mt-0.5 font-medium opacity-85">
 								{stats.is_trial
@@ -107,21 +70,6 @@
 							</p>
 						</div>
 					</div>
-					<button
-						type="button"
-						disabled={togglingTrial}
-						onclick={() => toggleTrialMode(!stats.is_trial)}
-						class="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl px-3.5 text-xs font-extrabold transition disabled:opacity-50 {stats.is_trial
-							? 'bg-amber-900 text-white hover:bg-amber-950'
-							: 'border border-border bg-card text-foreground hover:bg-muted'}"
-					>
-						{#if togglingTrial}
-							<Loader2 class="size-3.5 animate-spin" />
-						{:else}
-							<Power class="size-3.5" />
-						{/if}
-						<span>{stats.is_trial ? 'Nonaktifkan Mode Trial' : 'Nyalakan Mode Trial'}</span>
-					</button>
 				</div>
 
 				<div class="grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -221,7 +169,7 @@
 			{/if}
 		{/await}
 
-		<!-- Platform Config (Fixed Fee Scheme, Trial Toggle Active) -->
+		<!-- Platform Config (Fixed Fee Scheme) -->
 		{#await data.platformConfig then cfg}
 			{#if cfg}
 				<section class="rounded-3xl border border-border bg-card p-5 shadow-sm">
@@ -240,7 +188,7 @@
 
 					<p class="mt-2 rounded-xl border border-border bg-background px-3.5 py-2.5 text-xs font-semibold text-muted-foreground">
 						Skema biaya layanan ditetapkan tetap: <strong class="text-foreground">Rp500 per qty produk</strong> dan
-						<strong class="text-foreground">gratis komisi jika dalam 1 order total qty melebihi 5</strong>. Anda tetap dapat mengaktifkan atau menonaktifkan Mode Trial di bawah.
+						<strong class="text-foreground">gratis komisi jika dalam 1 order total qty melebihi 5</strong>.
 					</p>
 
 					<div class="mt-4 grid gap-4 sm:grid-cols-3">
@@ -277,37 +225,6 @@
 								class="mt-1 min-h-10 w-full cursor-not-allowed rounded-xl border border-border bg-muted/60 px-3 text-sm font-bold text-muted-foreground"
 							/>
 						</div>
-					</div>
-
-					<div class="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-background px-3.5 py-2.5">
-						<div class="text-xs">
-							<p class="font-bold text-foreground">Mode Uji Coba (Trial)</p>
-							<p class="text-muted-foreground">Biaya layanan 100% digratiskan, simulasi tetap tercatat.</p>
-						</div>
-						<button
-							type="button"
-							role="switch"
-							aria-checked={isTrial}
-							disabled={togglingTrial}
-							onclick={() => toggleTrialMode(!isTrial)}
-							class="inline-flex h-10 items-center gap-2 rounded-xl px-3 text-xs font-extrabold transition disabled:opacity-50"
-						>
-							{#if togglingTrial}
-								<Loader2 class="size-4 animate-spin text-muted-foreground" aria-hidden="true" />
-							{/if}
-							<span
-								class="relative inline-flex h-7 w-12 shrink-0 items-center rounded-full p-0.5 transition-colors {isTrial
-									? 'bg-done'
-									: 'bg-muted-foreground/45'}"
-							>
-								<span
-									class="size-6 rounded-full bg-white shadow transition-transform {isTrial
-										? 'translate-x-5'
-										: 'translate-x-0'}"
-								></span>
-							</span>
-							<span>{isTrial ? 'Aktif' : 'Nonaktif'}</span>
-						</button>
 					</div>
 
 					<button

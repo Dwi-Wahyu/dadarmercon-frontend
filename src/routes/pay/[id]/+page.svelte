@@ -19,7 +19,7 @@
 	import Skeleton from '$lib/components/Skeleton.svelte';
 	import WhatsAppLink from '$lib/components/WhatsAppLink.svelte';
 	import { apiFetch, ApiError, uploadFileToPresignedUrl } from '$lib/api';
-	import { countdownLabel, queueLabel, rupiah, waHref } from '$lib/format';
+	import { countdownLabel, orderCommissionDetail, queueLabel, rupiah, waHref } from '$lib/format';
 	import { prepareUploadImage, UPLOAD_RULES, validateUploadFile } from '$lib/image';
 	import { syncGuestOrderById } from '$lib/guest';
 	import { reorderFromOrder } from '$lib/stores';
@@ -269,20 +269,28 @@
 					</section>
 
 					<!-- Rincian pembayaran -->
-					<section aria-label="Rincian pembayaran" class="space-y-2 rounded-xl border border-border bg-card p-4 text-sm">
-						<div class="flex justify-between text-muted-foreground">
-							<span>Subtotal Pesanan</span>
-							<span class="tabular-nums">{rupiah(order.total_cents)}</span>
-						</div>
-						<div class="flex justify-between text-muted-foreground">
-							<span>Biaya Layanan</span>
-							<span>Gratis</span>
-						</div>
-						<div class="flex justify-between border-t border-border pt-2.5 text-base font-semibold">
-							<span>Total Pembayaran</span>
-							<span class="tabular-nums">{rupiah(order.total_cents)}</span>
-						</div>
-					</section>
+					{#await data.config then pubCfg}
+						{@const comm = orderCommissionDetail(order.lines, {
+							status: order.status,
+							feePerQty: pubCfg.platform_fee_per_qty_cents,
+							freeThreshold: pubCfg.platform_free_threshold_qty,
+							isTrial: pubCfg.platform_is_trial
+						})}
+						<section aria-label="Rincian pembayaran" class="space-y-2 rounded-xl border border-border bg-card p-4 text-sm">
+							<div class="flex justify-between text-muted-foreground">
+								<span>Subtotal Pesanan</span>
+								<span class="tabular-nums">{rupiah(order.total_cents)}</span>
+							</div>
+							<div class="flex justify-between gap-3 text-muted-foreground">
+								<span>Biaya Komisi</span>
+								<span class="text-right tabular-nums">{comm.customerValueLabel}</span>
+							</div>
+							<div class="flex justify-between border-t border-border pt-2.5 text-base font-semibold">
+								<span>Total Pembayaran</span>
+								<span class="tabular-nums">{rupiah(order.total_cents)}</span>
+							</div>
+						</section>
+					{/await}
 
 					{#if expired || gone}
 						<section class="flex gap-3 rounded-3xl bg-card p-5 shadow-[0_2px_0_0_var(--color-border)]" role="alert">

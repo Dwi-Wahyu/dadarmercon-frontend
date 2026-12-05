@@ -1,4 +1,4 @@
-import { dateTimeOf, rupiah } from './format';
+import { dateTimeOf, orderCommissionDetail, rupiah } from './format';
 import type { Order } from './types';
 
 function lineLabel(line: { name: string; addons: { name: string }[] }): string {
@@ -8,11 +8,21 @@ function lineLabel(line: { name: string; addons: { name: string }[] }): string {
 }
 
 /** Menggambar struk ringkas ke canvas lalu mengunduhnya sebagai PNG. */
-export function downloadReceiptPng(order: Order, storeName = 'DADAR MERCON') {
+export function downloadReceiptPng(
+	order: Order,
+	storeName = 'DADAR MERCON',
+	feeOpts?: { feePerQty?: number; freeThreshold?: number; isTrial?: boolean }
+) {
+	const comm = orderCommissionDetail(order.lines, {
+		status: order.status,
+		feePerQty: feeOpts?.feePerQty,
+		freeThreshold: feeOpts?.freeThreshold,
+		isTrial: feeOpts?.isTrial
+	});
 	const W = 600;
 	const pad = 36;
 	const rows = order.lines.length;
-	const H = 420 + rows * 44 + (order.note ? 40 : 0);
+	const H = 480 + rows * 44 + (order.note ? 40 : 0);
 	const dpr = 2;
 	const c = document.createElement('canvas');
 	c.width = W * dpr;
@@ -82,7 +92,20 @@ export function downloadReceiptPng(order: Order, storeName = 'DADAR MERCON') {
 	g.lineTo(W - pad, y - 12);
 	g.stroke();
 	g.setLineDash([]);
-	y += 22;
+	y += 18;
+	g.fillStyle = '#4b5563';
+	g.font = '600 14px system-ui, sans-serif';
+	g.textAlign = 'left';
+	g.fillText('Subtotal', pad, y);
+	g.textAlign = 'right';
+	g.fillText(rupiah(order.total_cents), W - pad, y);
+	y += 24;
+	g.textAlign = 'left';
+	g.fillText('Biaya Komisi', pad, y);
+	g.textAlign = 'right';
+	g.fillText(comm.customerValueLabel, W - pad, y);
+	y += 30;
+	g.textAlign = 'left';
 	g.fillStyle = '#111827';
 	g.font = '800 22px system-ui, sans-serif';
 	g.fillText('Total', pad, y);

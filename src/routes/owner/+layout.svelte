@@ -43,11 +43,13 @@
 	const badgesRes = createAsyncResource(() => data.badges);
 
 	let isLogin = $derived(page.url.pathname === '/owner/login');
-	let isFocusMode = $derived(
-		$ownerFocusMode && page.url.pathname.startsWith('/owner/orders')
+	let isFocusRoute = $derived(
+		page.url.pathname.startsWith('/owner/orders') || page.url.pathname.startsWith('/owner/pos')
 	);
+	let isFocusMode = $derived($ownerFocusMode && isFocusRoute);
 
 	const toastedOrderIds = new Set<string>();
+	const toastedDisputeIds = new Set<string>();
 	let badgesSeeded = false;
 
 	function triggerIncomingToast(opts: {
@@ -60,8 +62,8 @@
 		if (toastedOrderIds.has(opts.orderId)) return;
 		toastedOrderIds.add(opts.orderId);
 
-		// Mode Fokus menampilkan daftar pesanan secara realtime, tidak perlu memunculkan toast masuk
-		if (isFocusMode) return;
+		// Mode Fokus di Manajemen Order sudah menampilkan daftar pesanan secara realtime, namun di Kasir toast masuk tetap tampil
+		if (isFocusMode && page.url.pathname.startsWith('/owner/orders')) return;
 
 		const qNum = opts.queueNumber ?? 0;
 		const qText = qNum > 0 ? `#${queueLabel(qNum)}` : '';
@@ -80,6 +82,36 @@
 			duration: 8000,
 			onClick: () => {
 				goto(`/owner/orders?open=${encodeURIComponent(opts.orderId)}`);
+			}
+		});
+	}
+
+	function triggerDisputeToast(opts: {
+		disputeId: string;
+		type?: string;
+		queueNumber?: number;
+		customerName?: string;
+		amountCents?: number;
+	}) {
+		if (toastedDisputeIds.has(opts.disputeId)) return;
+		toastedDisputeIds.add(opts.disputeId);
+
+		const isRefund = opts.type === 'refund';
+		const qNum = opts.queueNumber ?? 0;
+		const qText = qNum > 0 ? `#${queueLabel(qNum)}` : '';
+		const cust = opts.customerName?.trim() || 'Pelanggan';
+		const amountText = isRefund && (opts.amountCents ?? 0) > 0 ? ` · ${rupiah(opts.amountCents!)}` : '';
+
+		toast({
+			tone: 'warning',
+			tag: `dispute:${opts.disputeId}`,
+			title: isRefund
+				? `Pengajuan Refund ${qText}`.trim()
+				: `Komplain Baru ${qText}`.trim(),
+			description: `${cust}${amountText} — Ketuk untuk tinjau`,
+			duration: 10000,
+			onClick: () => {
+				goto('/owner/disputes');
 			}
 		});
 	}
@@ -128,6 +160,25 @@
 					totalCents: typeof payload.total_cents === 'number' ? payload.total_cents : 0,
 					kind: isClaimedOrder ? 'claimed' : 'paid'
 				});
+			}
+
+			if (msg.event === 'dispute.updated') {
+				const disputeId = typeof payload.dispute_id === 'string' ? payload.dispute_id : null;
+				if (payload.status === 'open' && disputeId) {
+					if (deviceSoundActive) {
+						playNotificationChime('proof');
+					}
+					triggerDisputeToast({
+						disputeId,
+						type: typeof payload.type === 'string' ? payload.type : 'refund',
+						queueNumber: typeof payload.queue_number === 'number' ? payload.queue_number : 0,
+						customerName:
+							typeof payload.customer_name === 'string' ? payload.customer_name : 'Pelanggan',
+						amountCents: typeof payload.amount_cents === 'number' ? payload.amount_cents : 0
+					});
+				} else if (disputeId) {
+					toast.dismissByTag(`dispute:${disputeId}`);
+				}
 			}
 
 			if (
@@ -188,7 +239,7 @@
 	});
 
 	$effect(() => {
-		if (!page.url.pathname.startsWith('/owner/orders') && $ownerFocusMode) {
+		if (!isFocusRoute && $ownerFocusMode) {
 			ownerFocusMode.set(false);
 		}
 	});
@@ -197,27 +248,37 @@
 		if (isLogin || !$authSession) {
 			badgesSeeded = false;
 			toastedOrderIds.clear();
+			toastedDisputeIds.clear();
 			return;
 		}
 		const list = badgesRes.data?.waitingOrders;
+		const disputeList = badgesRes.data?.openDisputeItems ?? [];
 		if (!list) return;
 		if (!badgesSeeded) {
 			for (const o of list) toastedOrderIds.add(o.id);
+			for (const d of disputeList) toastedDisputeIds.add(d.id);
 			badgesSeeded = true;
 			return;
 		}
 		const activeClaimedIds = new Set(
 			list.filter((o) => o.payment_status === 'claimed').map((o) => o.id)
 		);
+		const activeOpenDisputeIds = new Set(disputeList.map((d) => d.id));
 		for (const activeToast of toast.items) {
-			if (!activeToast.tag?.startsWith('incoming-order:')) continue;
-			const tid = activeToast.tag.slice('incoming-order:'.length);
-			const match = list.find((o) => o.id === tid);
-			const stillValid =
-				activeClaimedIds.has(tid) ||
-				Boolean(match && match.payment_status === 'paid' && match.source === 'pos');
-			if (!stillValid) {
-				toast.dismiss(activeToast.id);
+			if (activeToast.tag?.startsWith('incoming-order:')) {
+				const tid = activeToast.tag.slice('incoming-order:'.length);
+				const match = list.find((o) => o.id === tid);
+				const stillValid =
+					activeClaimedIds.has(tid) ||
+					Boolean(match && match.payment_status === 'paid' && match.source === 'pos');
+				if (!stillValid) {
+					toast.dismiss(activeToast.id);
+				}
+			} else if (activeToast.tag?.startsWith('dispute:')) {
+				const did = activeToast.tag.slice('dispute:'.length);
+				if (!activeOpenDisputeIds.has(did)) {
+					toast.dismiss(activeToast.id);
+				}
 			}
 		}
 
@@ -232,6 +293,18 @@
 					customerName: o.customer_name,
 					totalCents: o.total_cents,
 					kind: o.payment_status === 'claimed' ? 'claimed' : 'paid'
+				});
+			}
+		}
+
+		for (const d of disputeList) {
+			if (!toastedDisputeIds.has(d.id)) {
+				triggerDisputeToast({
+					disputeId: d.id,
+					type: d.type,
+					queueNumber: d.queue_number,
+					customerName: d.customer_name,
+					amountCents: d.amount_cents
 				});
 			}
 		}

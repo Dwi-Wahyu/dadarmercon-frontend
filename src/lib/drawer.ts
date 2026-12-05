@@ -199,3 +199,167 @@ export function swipeSheet(node: HTMLElement, initialParams: SwipeSheetParams) {
 		}
 	};
 }
+
+export function hasOpenDropdown(): boolean {
+	if (typeof document === 'undefined') return false;
+	return Boolean(document.querySelector('[role="menu"], [role="listbox"], [aria-expanded="true"]'));
+}
+
+function isTouchInsideBlockedTarget(root: HTMLElement, target: EventTarget | null): boolean {
+	if (!(target instanceof Element)) return false;
+	if (target.closest('input, textarea, select, [role="menu"], [role="listbox"], [data-no-page-swipe]')) {
+		return true;
+	}
+	let cur: HTMLElement | null = target instanceof HTMLElement ? target : target.parentElement;
+	while (cur && cur !== root) {
+		const style = getComputedStyle(cur);
+		if (
+			(style.overflowX === 'auto' || style.overflowX === 'scroll') &&
+			cur.scrollWidth > cur.clientWidth + 2
+		) {
+			return true;
+		}
+		cur = cur.parentElement;
+	}
+	return false;
+}
+
+export type SwipeHorizontalParams = {
+	allowLeft?: boolean;
+	allowRight?: boolean;
+	disabled?: () => boolean;
+	onSwipeLeft?: () => void;
+	onSwipeRight?: () => void;
+	onDrag?: (dx: number) => void;
+	translateTarget?: () => HTMLElement | undefined;
+};
+
+export function swipeHorizontal(node: HTMLElement, initialParams: SwipeHorizontalParams) {
+	let params = initialParams;
+	let active = false;
+	let locked: 'none' | 'h' | 'v' = 'none';
+	let startX = 0;
+	let startY = 0;
+	let lastX = 0;
+	let startT = 0;
+	let viewportW = 360;
+
+	function resetVisual(animate: boolean) {
+		const el = params.translateTarget?.();
+		if (el) {
+			el.style.transition = animate ? 'transform 190ms cubic-bezier(0.22, 1, 0.36, 1)' : '';
+			el.style.transform = animate ? 'translate3d(0, 0, 0)' : '';
+			if (animate) {
+				window.setTimeout(() => {
+					if (!active) {
+						el.style.transition = '';
+						el.style.transform = '';
+					}
+				}, 200);
+			}
+		}
+		params.onDrag?.(0);
+	}
+
+	function onTouchStart(e: TouchEvent) {
+		if (
+			e.touches.length !== 1 ||
+			params.disabled?.() ||
+			hasOpenDropdown() ||
+			isTouchInsideBlockedTarget(node, e.target)
+		) {
+			active = false;
+			locked = 'none';
+			return;
+		}
+		const t = e.touches[0];
+		startX = t.clientX;
+		lastX = t.clientX;
+		startY = t.clientY;
+		startT = performance.now();
+		viewportW = node.clientWidth || window.innerWidth || 360;
+		active = true;
+		locked = 'none';
+	}
+
+	function onTouchMove(e: TouchEvent) {
+		if (!active || e.touches.length !== 1) return;
+		const t = e.touches[0];
+		const dx = t.clientX - startX;
+		const dy = t.clientY - startY;
+		lastX = t.clientX;
+
+		if (locked === 'none') {
+			if (Math.abs(dy) > 10 && Math.abs(dy) >= Math.abs(dx)) {
+				locked = 'v';
+				active = false;
+				return;
+			}
+			if (Math.abs(dx) > 14 && Math.abs(dx) > Math.abs(dy) * 1.25) {
+				const canLeft = params.allowLeft ?? false;
+				const canRight = params.allowRight ?? false;
+				if ((dx < 0 && !canLeft) || (dx > 0 && !canRight)) {
+					locked = 'v';
+					active = false;
+					return;
+				}
+				locked = 'h';
+				const el = params.translateTarget?.();
+				if (el) el.style.transition = 'none';
+			} else {
+				return;
+			}
+		}
+
+		if (locked !== 'h') return;
+		if (e.cancelable) e.preventDefault();
+
+		const clamped = Math.max(-viewportW * 0.55, Math.min(viewportW * 0.55, dx * 0.65));
+		const el = params.translateTarget?.();
+		if (el) {
+			el.style.transform = `translate3d(${clamped.toFixed(1)}px, 0, 0)`;
+		}
+		params.onDrag?.(clamped);
+	}
+
+	function onTouchEnd() {
+		if (!active || locked !== 'h') {
+			active = false;
+			locked = 'none';
+			return;
+		}
+		active = false;
+		locked = 'none';
+		const dx = lastX - startX;
+		const dt = Math.max(1, performance.now() - startT);
+		const vx = dx / dt;
+		const threshold = viewportW * 0.2;
+
+		if ((dx < -threshold || vx < -0.35) && (params.allowLeft ?? false)) {
+			resetVisual(false);
+			params.onSwipeLeft?.();
+		} else if ((dx > threshold || vx > 0.35) && (params.allowRight ?? false)) {
+			resetVisual(false);
+			params.onSwipeRight?.();
+		} else {
+			resetVisual(true);
+		}
+	}
+
+	node.addEventListener('touchstart', onTouchStart, { passive: true });
+	node.addEventListener('touchmove', onTouchMove, { passive: false });
+	node.addEventListener('touchend', onTouchEnd, { passive: true });
+	node.addEventListener('touchcancel', onTouchEnd, { passive: true });
+
+	return {
+		update(next: SwipeHorizontalParams) {
+			params = next;
+		},
+		destroy() {
+			node.removeEventListener('touchstart', onTouchStart);
+			node.removeEventListener('touchmove', onTouchMove);
+			node.removeEventListener('touchend', onTouchEnd);
+			node.removeEventListener('touchcancel', onTouchEnd);
+		}
+	};
+}

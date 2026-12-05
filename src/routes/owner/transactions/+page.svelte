@@ -23,7 +23,7 @@
 	import { apiDownloadBlob } from '$lib/api';
 	import { createAsyncResource } from '$lib/async.svelte';
 	import { sheetSlide, swipeSheet } from '$lib/drawer';
-	import { dateTimeOf, queueLabel, rupiah, tableLabel, timeOf } from '$lib/format';
+	import { dateTimeOf, orderCommissionDetail, queueLabel, rupiah, tableLabel, timeOf } from '$lib/format';
 	import { toast } from '$lib/toast.svelte';
 	import type { AdminOrder, Fulfillment } from '$lib/types';
 	import { formatYmd } from './+page';
@@ -338,7 +338,7 @@
 				>
 					<div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
 						<span class="flex items-center gap-1 text-xs font-bold whitespace-nowrap text-muted-foreground">
-							<span>Biaya Layanan</span>
+							<span>Biaya Komisi</span>
 							<Info class="size-3.5 shrink-0" aria-hidden="true" />
 						</span>
 						<span
@@ -834,16 +834,16 @@
 						</span>
 						<h2 id="fee-info-title" class="mt-3 text-xl font-bold">
 							{isTrial
-								? 'Biaya Layanan Belum Aktif (Masa Uji Coba)'
-								: 'Rincian Biaya Layanan Platform'}
+								? 'Biaya Komisi Belum Aktif (Masa Uji Coba)'
+								: 'Rincian Biaya Komisi Platform'}
 						</h2>
 						<p class="mt-1 text-sm text-muted-foreground">
 							{#if isTrial}
-								Saat ini kedai masih dalam masa uji coba gratis, sehingga biaya layanan tidak
+								Saat ini kedai masih dalam masa uji coba gratis, sehingga biaya komisi tidak
 								ditagihkan dan tidak memotong profit bersih Anda.
 							{:else}
-								Tarif platform {rupiah(feePerQty)} per qty item pada pesanan selesai. Pesanan dengan
-								total qty lebih dari {freeThreshold} item dibebaskan biaya (Rp0).
+								Tarif komisi platform {rupiah(feePerQty)} per qty item pada pesanan selesai. Pesanan dengan
+								total qty lebih dari {freeThreshold} item dibebaskan biaya komisi (Rp0).
 							{/if}
 						</p>
 						<dl class="mt-4 space-y-2 rounded-lg border border-border bg-muted/50 p-3.5 text-sm tabular-nums">
@@ -887,6 +887,12 @@
 	{@const o = detailOrder}
 	{@const cancelled = o.status === 'cancelled'}
 	{@const cfg = configRes.data}
+	{@const comm = orderCommissionDetail(o.lines, {
+		status: o.status,
+		feePerQty: cfg?.platform_fee_per_qty_cents,
+		freeThreshold: cfg?.platform_free_threshold_qty,
+		isTrial: cfg?.platform_is_trial
+	})}
 	<div
 		transition:fade={{ duration: 170 }}
 		class="fixed inset-0 z-50 flex flex-col justify-end bg-foreground/60 md:flex-row md:justify-end print:static print:bg-white"
@@ -999,7 +1005,15 @@
 					{/if}
 
 					<div class="mt-3 space-y-1 border-t-2 border-dashed border-foreground/40 pt-2 text-xs">
-						<div class="flex justify-between text-sm font-extrabold">
+						<div class="flex justify-between">
+							<span>Subtotal</span>
+							<span>{rupiah(o.total_cents)}</span>
+						</div>
+						<div class="flex justify-between">
+							<span>Biaya Komisi</span>
+							<span>{comm.ownerValueLabel}</span>
+						</div>
+						<div class="flex justify-between pt-1 text-sm font-extrabold">
 							<span>TOTAL</span>
 							<span>{rupiah(o.total_cents)}</span>
 						</div>
@@ -1031,12 +1045,20 @@
 							<p class="text-xs font-semibold text-muted-foreground">
 								Transaksi ini dicatat dengan <strong class="text-foreground">Mode Belanja Harian</strong>. Laba kotor dihitung di level harian berdasarkan omzet dikurangi total biaya belanja modal pada tanggal pembukuan.
 							</p>
+							<div class="mt-2 flex justify-between border-t border-border/60 pt-2">
+								<span class="text-muted-foreground">Biaya Komisi Platform</span>
+								<span class="font-bold text-foreground">{comm.ownerValueLabel}</span>
+							</div>
 						{:else}
 							<div class="flex justify-between">
 								<span class="text-muted-foreground">Estimasi Modal Bahan (HPP)</span>
 								<span class="font-bold text-foreground">{rupiah(o.hpp_cents)}</span>
 							</div>
 							<div class="mt-1 flex justify-between">
+								<span class="text-muted-foreground">Biaya Komisi Platform</span>
+								<span class="font-bold text-foreground">{comm.ownerValueLabel}</span>
+							</div>
+							<div class="mt-1 flex justify-between border-t border-border/60 pt-1">
 								<span class="text-muted-foreground">Keuntungan Bersih</span>
 								<span class="font-display text-sm font-bold text-done">
 									+{rupiah(o.profit_cents)}

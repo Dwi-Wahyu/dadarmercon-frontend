@@ -36,7 +36,7 @@
 	import WhatsAppLink from '$lib/components/WhatsAppLink.svelte';
 	import { createAsyncResource } from '$lib/async.svelte';
 	import { apiFetch, ApiError, uploadFileToPresignedUrl } from '$lib/api';
-	import { countdownLabel, dateTimeOf, queueLabel, rupiah, tableLabel, timeOf, waHref } from '$lib/format';
+	import { countdownLabel, dateTimeOf, orderCommissionDetail, queueLabel, rupiah, tableLabel, timeOf, waHref } from '$lib/format';
 	import { prepareUploadImage, UPLOAD_RULES, validateUploadFile } from '$lib/image';
 	import {
 		getNotificationPermission,
@@ -540,6 +540,12 @@
 			</div>
 		{:else if orderRes.data}
 			{@const order = orderRes.data}
+			{@const comm = orderCommissionDetail(order.lines, {
+				status: order.status,
+				feePerQty: cfgRes.data?.platform_fee_per_qty_cents,
+				freeThreshold: cfgRes.data?.platform_free_threshold_qty,
+				isTrial: cfgRes.data?.platform_is_trial
+			})}
 			<div class="flex flex-col gap-4">
 				<!-- Colored Hero Card -->
 				{#await data.config}
@@ -1029,10 +1035,15 @@
 							<span>Subtotal</span>
 							<span class="tabular-nums">{rupiah(order.total_cents)}</span>
 						</div>
-						<div class="flex justify-between">
-							<span>Biaya Layanan</span>
-							<span>Gratis</span>
+						<div class="flex justify-between gap-3">
+							<span>Biaya Komisi</span>
+							<span class="text-right tabular-nums">{comm.customerValueLabel}</span>
 						</div>
+						{#if !comm.isCancelled && !comm.isFreeQty && comm.rawFeeCents > 0}
+							<p class="text-xs text-muted-foreground/85">
+								Komisi platform {rupiah(comm.feePerQty)}/item (gratis &gt;{comm.freeThreshold} item) tidak dibebankan ke pembeli.
+							</p>
+						{/if}
 					</div>
 					<div class="mt-3 flex justify-between border-t-2 border-dashed border-border pt-3 font-display text-lg font-semibold">
 						<span>Total Pembayaran</span>
@@ -1048,7 +1059,12 @@
 					<div>
 						<button
 							type="button"
-							onclick={() => downloadReceiptPng(order, cfg.store_name)}
+							onclick={() =>
+								downloadReceiptPng(order, cfg.store_name, {
+									feePerQty: cfg.platform_fee_per_qty_cents,
+									freeThreshold: cfg.platform_free_threshold_qty,
+									isTrial: cfg.platform_is_trial
+								})}
 							class="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl border-2 border-foreground/10 bg-card px-5 font-display text-lg font-semibold text-foreground transition-colors duration-150 hover:border-primary/40 hover:bg-background"
 						>
 							<Download class="size-5" aria-hidden="true" />

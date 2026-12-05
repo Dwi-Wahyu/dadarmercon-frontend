@@ -16,6 +16,10 @@ export type OwnerBadges = {
 		AdminOrder,
 		'id' | 'queue_number' | 'customer_name' | 'total_cents' | 'payment_status' | 'status' | 'source'
 	>[];
+	openDisputeItems: Pick<
+		AdminDispute,
+		'id' | 'order_id' | 'queue_number' | 'customer_name' | 'type' | 'status' | 'amount_cents'
+	>[];
 };
 
 export const load: LayoutLoad = async ({ fetch, url, depends }) => {
@@ -32,7 +36,8 @@ export const load: LayoutLoad = async ({ fetch, url, depends }) => {
 				verifyCount: 0,
 				openDisputes: 0,
 				pendingReviews: 0,
-				waitingOrders: []
+				waitingOrders: [],
+				openDisputeItems: []
 			} as OwnerBadges)
 		};
 	}
@@ -70,6 +75,17 @@ export const load: LayoutLoad = async ({ fetch, url, depends }) => {
 				status: o.status,
 				source: o.source
 			}));
+		const openDisputeItems = dispRes.items
+			.filter((d) => d.status === 'open')
+			.map((d) => ({
+				id: d.id,
+				order_id: d.order_id,
+				queue_number: d.queue_number,
+				customer_name: d.customer_name,
+				type: d.type,
+				status: d.status,
+				amount_cents: d.amount_cents
+			}));
 		return {
 			verifyCount: waitingOrders.length,
 			openDisputes: dispRes.items.filter(
@@ -79,7 +95,8 @@ export const load: LayoutLoad = async ({ fetch, url, depends }) => {
 					(d.status === 'approved' && !d.sent_at)
 			).length,
 			pendingReviews: revRes.items.filter((r) => r.status === 'pending').length,
-			waitingOrders
+			waitingOrders,
+			openDisputeItems
 		};
 	});
 

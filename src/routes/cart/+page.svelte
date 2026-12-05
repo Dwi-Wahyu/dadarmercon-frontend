@@ -19,7 +19,7 @@
 	import Skeleton from '$lib/components/Skeleton.svelte';
 	import { createAsyncResource } from '$lib/async.svelte';
 	import { apiFetch, ApiError } from '$lib/api';
-	import { rupiah } from '$lib/format';
+	import { orderCommissionDetail, rupiah } from '$lib/format';
 	import { syncGuestOrderById } from '$lib/guest';
 	import { enterLandscape } from '$lib/landscape';
 	import { computeStockHelper, validateLinesStock } from '$lib/stock';
@@ -460,25 +460,32 @@
 				</section>
 
 				<!-- Ringkasan -->
-				<section
-					aria-label="Ringkasan"
-					class="space-y-2 rounded-xl border border-border bg-card p-4"
-				>
-					<div class="flex justify-between text-muted-foreground">
-						<span>Subtotal Pesanan ({$cartCount} item)</span>
-						<span class="tabular-nums">{rupiah($cartTotalCents)}</span>
-					</div>
-					<div class="flex justify-between text-muted-foreground">
-						<span>Biaya Layanan</span>
-						<span>Gratis</span>
-					</div>
-					<div
-						class="flex justify-between border-t border-border pt-2.5 text-base font-semibold"
+				{#await data.config then pubCfg}
+					{@const comm = orderCommissionDetail($cartLines, {
+						feePerQty: pubCfg.platform_fee_per_qty_cents,
+						freeThreshold: pubCfg.platform_free_threshold_qty,
+						isTrial: pubCfg.platform_is_trial
+					})}
+					<section
+						aria-label="Ringkasan"
+						class="space-y-2 rounded-xl border border-border bg-card p-4"
 					>
-						<span>Total Pembayaran</span>
-						<span class="tabular-nums">{rupiah($cartTotalCents)}</span>
-					</div>
-				</section>
+						<div class="flex justify-between text-muted-foreground">
+							<span>Subtotal Pesanan ({$cartCount} item)</span>
+							<span class="tabular-nums">{rupiah($cartTotalCents)}</span>
+						</div>
+						<div class="flex justify-between gap-3 text-muted-foreground">
+							<span>Biaya Komisi</span>
+							<span class="text-right tabular-nums">{comm.customerValueLabel}</span>
+						</div>
+						<div
+							class="flex justify-between border-t border-border pt-2.5 text-base font-semibold"
+						>
+							<span>Total Pembayaran</span>
+							<span class="tabular-nums">{rupiah($cartTotalCents)}</span>
+						</div>
+					</section>
+				{/await}
 
 				{#if errorMsg}
 					<div

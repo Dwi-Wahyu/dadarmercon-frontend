@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { fade } from 'svelte/transition';
-	import { invalidate, replaceState } from '$app/navigation';
+	import { goto, invalidate, replaceState } from '$app/navigation';
 	import { page } from '$app/state';
 	import {
 		AlertTriangle,
@@ -9,6 +9,7 @@
 		Bell,
 		BellRing,
 		Bike,
+		Calculator,
 		Check,
 		ChefHat,
 		ChevronDown,
@@ -38,7 +39,7 @@
 	import Skeleton from '$lib/components/Skeleton.svelte';
 	import { createAsyncResource } from '$lib/async.svelte';
 	import { apiFetch, ApiError } from '$lib/api';
-	import { sheetSlide, swipeSheet } from '$lib/drawer';
+	import { hasOpenDropdown, sheetSlide, swipeSheet } from '$lib/drawer';
 	import { ago, dateTimeOf, isSameWibDay, queueLabel, rupiah, tableLabel, timeOf } from '$lib/format';
 	import { getCurrentPushSubscription, isPushSupported, subscribeWebPush } from '$lib/push';
 	import { ownerFocusMode } from '$lib/stores';
@@ -107,6 +108,7 @@
 	const activeTabIdx = $derived(Math.max(0, TAB_ORDER.indexOf(activeTab)));
 	let mobileSwipeTrackEl: HTMLDivElement | undefined = $state();
 	let isTabSwiping = $state(false);
+	let kasirPullPx = $state(0);
 	let selectedOrderId = $state<string | null>(null);
 	let mapOrder = $state<AdminOrder | null>(null);
 	let deliveryMapOpen = $state(false);
@@ -582,19 +584,38 @@
 		let lastX = 0;
 		let startT = 0;
 		let viewportW = 360;
+		let activeGesture = false;
 		let locked: 'none' | 'h' | 'v' = 'none';
 		let startIdx = 0;
 		let settleTimer: number | undefined;
 
-		function onTouchStart(e: TouchEvent) {
+		function isBlocked(target: EventTarget | null): boolean {
 			if (
-				e.touches.length !== 1 ||
 				selectedOrderId !== null ||
 				mapOrder !== null ||
 				deliveryMapOpen ||
-				zoomOpen
+				zoomOpen ||
+				summaryMenuOpen ||
+				notifMenuOpen ||
+				deliveryCustomerMenuOpen ||
+				hasOpenDropdown()
 			) {
+				return true;
+			}
+			if (
+				target instanceof Element &&
+				target.closest('input, textarea, select, [role="menu"], [role="listbox"]')
+			) {
+				return true;
+			}
+			return false;
+		}
+
+		function onTouchStart(e: TouchEvent) {
+			if (e.touches.length !== 1 || isBlocked(e.target)) {
+				activeGesture = false;
 				locked = 'none';
+				kasirPullPx = 0;
 				return;
 			}
 			const t = e.touches[0];
@@ -603,12 +624,14 @@
 			startY = t.clientY;
 			startT = performance.now();
 			viewportW = viewport.clientWidth || window.innerWidth || 360;
+			activeGesture = true;
 			locked = 'none';
+			kasirPullPx = 0;
 			startIdx = activeTabIdx;
 		}
 
 		function onTouchMove(e: TouchEvent) {
-			if (e.touches.length !== 1 || !mobileSwipeTrackEl) return;
+			if (!activeGesture || e.touches.length !== 1 || !mobileSwipeTrackEl) return;
 			const t = e.touches[0];
 			const dx = t.clientX - startX;
 			const dy = t.clientY - startY;
@@ -617,6 +640,7 @@
 			if (locked === 'none') {
 				if (Math.abs(dy) > 10 && Math.abs(dy) >= Math.abs(dx)) {
 					locked = 'v';
+					activeGesture = false;
 					return;
 				}
 				if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.25) {
@@ -633,23 +657,40 @@
 			if (e.cancelable) e.preventDefault();
 
 			let dampedDx = dx;
-			if ((startIdx === 0 && dx > 0) || (startIdx === TAB_ORDER.length - 1 && dx < 0)) {
+			if (startIdx === 0 && dx > 0) {
 				dampedDx = dx * 0.28;
+			} else if (startIdx === TAB_ORDER.length - 1 && dx < 0) {
+				dampedDx = Math.max(-viewportW * 0.55, dx * 0.72);
+				kasirPullPx = Math.abs(dampedDx);
+			} else {
+				kasirPullPx = 0;
 			}
 			const basePx = -startIdx * viewportW;
 			mobileSwipeTrackEl.style.transform = `translate3d(${(basePx + dampedDx).toFixed(1)}px, 0, 0)`;
 		}
 
 		function onTouchEnd() {
-			if (locked !== 'h' || !mobileSwipeTrackEl) {
+			if (!activeGesture || locked !== 'h' || !mobileSwipeTrackEl) {
+				activeGesture = false;
 				locked = 'none';
+				kasirPullPx = 0;
 				return;
 			}
+			activeGesture = false;
 			locked = 'none';
+			kasirPullPx = 0;
 			const dx = lastX - startX;
 			const dt = Math.max(1, performance.now() - startT);
 			const vx = dx / dt;
 			const threshold = viewportW * 0.2;
+
+			if (startIdx === TAB_ORDER.length - 1 && (dx < -threshold || vx < -0.35)) {
+				isTabSwiping = false;
+				mobileSwipeTrackEl.style.transition = 'transform 160ms cubic-bezier(0.22, 1, 0.36, 1)';
+				mobileSwipeTrackEl.style.transform = `translate3d(${-(startIdx * 100) / 3}%, 0, 0)`;
+				goto('/owner/pos');
+				return;
+			}
 
 			let nextIdx = startIdx;
 			if ((dx < -threshold || vx < -0.35) && startIdx < TAB_ORDER.length - 1) {
@@ -1239,6 +1280,16 @@
 				{/if}
 			</button>
 
+			<!-- Tombol Kasir (Desktop >=1024px, khususnya berguna saat Mode Fokus) -->
+			<button
+				type="button"
+				onclick={() => goto('/owner/pos')}
+				class="hidden min-h-11 items-center justify-center gap-2 rounded-xl border border-border bg-card px-3.5 text-sm font-bold whitespace-nowrap text-foreground transition-colors hover:border-primary/40 hover:bg-primary/5 lg:inline-flex"
+			>
+				<Calculator class="size-4 shrink-0 text-primary" aria-hidden="true" />
+				<span>Kasir</span>
+			</button>
+
 			<!-- Tombol Peta Pengantaran (Full width di mobile baris terakhir, inline di desktop) -->
 			<button
 				type="button"
@@ -1258,35 +1309,52 @@
 			</button>
 		</div>
 
-		<!-- MOBILE & TABLET (<1024px): Segmented Status Tabs -->
+		<!-- MOBILE & TABLET (<1024px): Segmented Status Tabs + Tombol Kasir -->
 		<div
 			class="sticky top-0 z-20 -mx-4 mt-3 shrink-0 border-y border-border bg-background/95 px-4 py-2 backdrop-blur md:static md:mx-0 md:border-none md:bg-transparent md:px-0 md:py-0 lg:hidden"
-			role="tablist"
-			aria-label="Kolom status pesanan"
 		>
-			<div class="grid grid-cols-3 gap-1 rounded-lg border border-border bg-card p-1">
-				{#each COLUMNS as col (col.id)}
-					{@const active = activeTab === col.id}
-					<button
-						type="button"
-						role="tab"
-						aria-selected={active}
-						onclick={() => (activeTab = col.id)}
-						class="min-h-11 rounded-md px-2 font-display text-sm font-semibold whitespace-nowrap tabular-nums transition-colors {active
-							? col.tone
-							: 'text-muted-foreground hover:text-foreground'}"
-					>
-						{col.label} <span class="tabular-nums">{byCol[col.id].length}</span>
-					</button>
-				{/each}
+			<div class="flex items-stretch gap-1 rounded-lg border border-border bg-card p-1">
+				<div class="grid flex-1 grid-cols-3 gap-1" role="tablist" aria-label="Kolom status pesanan">
+					{#each COLUMNS as col (col.id)}
+						{@const active = activeTab === col.id}
+						<button
+							type="button"
+							role="tab"
+							aria-selected={active}
+							onclick={() => (activeTab = col.id)}
+							class="min-h-11 rounded-md px-2 font-display text-sm font-semibold whitespace-nowrap tabular-nums transition-colors {active
+								? col.tone
+								: 'text-muted-foreground hover:text-foreground'}"
+						>
+							{col.label} <span class="tabular-nums">{byCol[col.id].length}</span>
+						</button>
+					{/each}
+				</div>
+				<button
+					type="button"
+					onclick={() => goto('/owner/pos')}
+					aria-label="Buka Kasir"
+					title="Buka Kasir"
+					class="grid min-h-11 min-w-11 shrink-0 place-items-center rounded-md border border-border/80 bg-background text-primary transition-colors hover:border-primary/40 hover:bg-primary/10"
+				>
+					<Calculator class="size-5" aria-hidden="true" />
+				</button>
 			</div>
 		</div>
 
-		<!-- MOBILE & TABLET LIST (Swipe kanan/kiri antar status, GPU translate3d) -->
+		<!-- MOBILE & TABLET LIST (Swipe kanan/kiri antar status + slide ke Kasir, GPU translate3d) -->
 		<div
 			use:swipeMobileTabs
-			class="mt-3 flex-1 touch-pan-y overflow-x-hidden md:min-h-0 lg:hidden"
+			class="relative mt-3 flex-1 touch-pan-y overflow-x-hidden md:min-h-0 lg:hidden"
 		>
+			{#if kasirPullPx > 24}
+				<div
+					class="pointer-events-none fixed top-1/2 right-3 z-30 flex -translate-y-1/2 items-center gap-2 rounded-full bg-primary px-3.5 py-2 font-display text-xs font-bold text-on-primary shadow-lg"
+				>
+					<Calculator class="size-4" aria-hidden="true" />
+					<span>Buka Kasir</span>
+				</div>
+			{/if}
 			<div
 				bind:this={mobileSwipeTrackEl}
 				style="transform: translate3d({-(activeTabIdx * 100) / 3}%, 0, 0); transition: transform 210ms cubic-bezier(0.22, 1, 0.36, 1);"

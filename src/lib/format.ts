@@ -134,3 +134,64 @@ export function waHref(waNumber: string, text: string): string {
 	const cleaned = waNumber.replace(/[^0-9]/g, '');
 	return `https://wa.me/${cleaned}?text=${encodeURIComponent(text)}`;
 }
+
+export interface CommissionDetail {
+	qty: number;
+	feePerQty: number;
+	freeThreshold: number;
+	isTrial: boolean;
+	isFreeQty: boolean;
+	isCancelled: boolean;
+	rawFeeCents: number;
+	effectiveFeeCents: number;
+	customerValueLabel: string;
+	ownerValueLabel: string;
+}
+
+export function orderCommissionDetail(
+	lines: { qty: number }[],
+	opts?: {
+		status?: string;
+		feePerQty?: number;
+		freeThreshold?: number;
+		isTrial?: boolean;
+	}
+): CommissionDetail {
+	const qty = lines.reduce((s, l) => s + l.qty, 0);
+	const feePerQty = opts?.feePerQty ?? 500;
+	const freeThreshold = opts?.freeThreshold ?? 5;
+	const isTrial = opts?.isTrial ?? false;
+	const isCancelled = opts?.status === 'cancelled';
+	const isFreeQty = qty > freeThreshold;
+	const rawFeeCents = isCancelled || isFreeQty ? 0 : qty * feePerQty;
+	const effectiveFeeCents = isTrial ? 0 : rawFeeCents;
+
+	const customerValueLabel = isCancelled
+		? 'Rp0 (Dibatalkan)'
+		: isFreeQty
+			? `Gratis (>${freeThreshold} item)`
+			: isTrial
+				? `Rp0 (Trial · Sim. ${rupiah(rawFeeCents)})`
+				: `Rp0 (Kedai ${rupiah(rawFeeCents)})`;
+
+	const ownerValueLabel = isCancelled
+		? 'Rp0 (Dibatalkan)'
+		: isFreeQty
+			? `Gratis (>${freeThreshold} item)`
+			: isTrial
+				? `Rp0 (Trial · Sim. ${rupiah(rawFeeCents)})`
+				: `${rupiah(rawFeeCents)} (${qty}× ${rupiah(feePerQty)})`;
+
+	return {
+		qty,
+		feePerQty,
+		freeThreshold,
+		isTrial,
+		isFreeQty,
+		isCancelled,
+		rawFeeCents,
+		effectiveFeeCents,
+		customerValueLabel,
+		ownerValueLabel
+	};
+}

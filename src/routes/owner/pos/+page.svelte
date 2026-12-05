@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { fade } from 'svelte/transition';
-	import { invalidate } from '$app/navigation';
+	import { goto, invalidate } from '$app/navigation';
 	import {
 		ArrowRight,
 		Banknote,
@@ -9,8 +9,10 @@
 		CheckCircle2,
 		ChevronUp,
 		CircleAlert,
+		ClipboardList,
 		Info,
 		Loader2,
+		Minimize2,
 		Minus,
 		PanelRightClose,
 		Plus,
@@ -29,9 +31,10 @@
 	import Skeleton from '$lib/components/Skeleton.svelte';
 	import { createAsyncResource } from '$lib/async.svelte';
 	import { apiFetch, ApiError } from '$lib/api';
-	import { sheetSlide, swipeSheet } from '$lib/drawer';
-	import { dateTimeOf, queueLabel, rupiah, tableLabel } from '$lib/format';
+	import { sheetSlide, swipeHorizontal, swipeSheet } from '$lib/drawer';
+	import { dateTimeOf, orderCommissionDetail, queueLabel, rupiah, tableLabel } from '$lib/format';
 	import { computeStockHelper, lowStockLabel, validateLinesStock } from '$lib/stock';
+	import { ownerFocusMode } from '$lib/stores';
 	import { toast } from '$lib/toast.svelte';
 	import { wsClient } from '$lib/ws';
 	import type { Addon, AdminMenuItem, Order, PayMethod } from '$lib/types';
@@ -60,6 +63,8 @@
 	let noteOpen = $state(false);
 
 	let mainWidth = $state(1024);
+	let posMainEl: HTMLElement | undefined = $state();
+	let swipeBackPx = $state(0);
 	let isMobile = $state(false);
 	let dockOpen = $state(true);
 	let sheetOpen = $state(false);
@@ -381,7 +386,7 @@
 							</button>
 						{/if}
 					</div>
-					<div class="no-scrollbar -mx-4 flex gap-2 overflow-x-auto px-4">
+					<div class="no-scrollbar -mx-4 flex gap-2 overflow-x-auto px-4" data-no-page-swipe>
 						{#each NOTE_CHIPS as chip (chip)}
 							<button
 								type="button"
@@ -637,7 +642,32 @@
 	</div>
 {/snippet}
 
-<main bind:clientWidth={mainWidth} class="no-print flex min-h-0 flex-1 bg-background">
+<main
+	bind:this={posMainEl}
+	bind:clientWidth={mainWidth}
+	use:swipeHorizontal={{
+		allowLeft: false,
+		allowRight: true,
+		disabled: () => sheetOpen || pickerItem !== null || paymentOpen || receiptOrder !== null,
+		translateTarget: () => posMainEl,
+		onDrag: (dx) => {
+			swipeBackPx = Math.max(0, dx);
+		},
+		onSwipeRight: () => {
+			swipeBackPx = 0;
+			goto('/owner/orders');
+		}
+	}}
+	class="no-print relative flex min-h-0 flex-1 touch-pan-y bg-background will-change-transform"
+>
+	{#if swipeBackPx > 24}
+		<div
+			class="pointer-events-none fixed top-1/2 left-3 z-30 flex -translate-y-1/2 items-center gap-2 rounded-full bg-foreground px-3.5 py-2 font-display text-xs font-bold text-white shadow-lg"
+		>
+			<ClipboardList class="size-4" aria-hidden="true" />
+			<span>Manajemen Order</span>
+		</div>
+	{/if}
 	{#if menuRes.loading}
 		<div class="flex-1 p-4 lg:p-6">
 			<Skeleton variant="menu" count={6} />
@@ -665,7 +695,19 @@
 			<div
 				class="z-20 flex shrink-0 flex-col gap-3 border-b border-border bg-card px-4 py-3 max-md:sticky max-md:top-0 lg:px-6"
 			>
-				<div class="flex items-center gap-3">
+				<div class="flex items-center gap-2 sm:gap-3">
+					{#if $ownerFocusMode}
+						<button
+							type="button"
+							onclick={() => goto('/owner/orders')}
+							aria-label="Kembali ke Manajemen Order"
+							title="Manajemen Order"
+							class="inline-flex h-11 shrink-0 items-center gap-1.5 rounded-md border border-border bg-card px-3 text-sm font-bold text-foreground transition-colors hover:border-primary/40 hover:bg-primary/5"
+						>
+							<ClipboardList class="size-4 text-primary" aria-hidden="true" />
+							<span class="hidden sm:inline">Order</span>
+						</button>
+					{/if}
 					<div class="relative min-w-0 flex-1">
 						<Search
 							class="pointer-events-none absolute top-1/2 left-3 size-5 -translate-y-1/2 text-muted-foreground"
@@ -680,6 +722,19 @@
 							class="h-11 w-full rounded-md border-2 border-border bg-card pr-3 pl-10 text-base text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
 						/>
 					</div>
+
+					{#if $ownerFocusMode}
+						<button
+							type="button"
+							onclick={() => ownerFocusMode.set(false)}
+							aria-label="Keluar dari Mode Fokus"
+							title="Keluar Fokus"
+							class="inline-flex h-11 shrink-0 items-center gap-1.5 rounded-md border border-foreground bg-foreground px-3 text-sm font-bold text-white transition-colors"
+						>
+							<Minimize2 class="size-4" aria-hidden="true" />
+							<span class="hidden sm:inline">Keluar Fokus</span>
+						</button>
+					{/if}
 
 					{#if !docked && !isMobile}
 						<button
@@ -703,6 +758,7 @@
 						class="no-scrollbar flex gap-2 overflow-x-auto"
 						role="tablist"
 						aria-label="Kategori menu"
+						data-no-page-swipe
 					>
 						<button
 							type="button"
@@ -843,7 +899,11 @@
 
 		<!-- MOBILE: floating cart bar -->
 		{#if isMobile && !sheetOpen}
-			<div class="fixed inset-x-3 bottom-[calc(4.5rem+env(safe-area-inset-bottom)+0.5rem)] z-20">
+			<div
+				class="fixed inset-x-3 z-20 {$ownerFocusMode
+					? 'bottom-[max(0.75rem,env(safe-area-inset-bottom))]'
+					: 'bottom-[calc(4.5rem+env(safe-area-inset-bottom)+0.5rem)]'}"
+			>
 				<button
 					type="button"
 					onclick={openSummary}
@@ -1206,28 +1266,44 @@
 						</div>
 					{/if}
 
-					<div class="mt-3 space-y-1 border-t-2 border-dashed border-foreground/40 pt-3 text-xs">
-						<div class="flex justify-between text-sm font-extrabold">
-							<span>TOTAL</span>
-							<span>{rupiah(receiptOrder.total_cents)}</span>
-						</div>
-						<div class="flex justify-between">
-							<span>Metode Bayar</span>
-							<span class="font-bold uppercase">
-								{receiptOrder.pay_method === 'cash' ? 'TUNAI' : 'QRIS'} (LUNAS)
-							</span>
-						</div>
-						{#if receiptOrder.pay_method === 'cash' && receiptOrder.cash_received_cents !== null}
+					{#await data.config then pubCfg}
+						{@const comm = orderCommissionDetail(receiptOrder.lines, {
+							status: receiptOrder.status,
+							feePerQty: pubCfg.platform_fee_per_qty_cents,
+							freeThreshold: pubCfg.platform_free_threshold_qty,
+							isTrial: pubCfg.platform_is_trial
+						})}
+						<div class="mt-3 space-y-1 border-t-2 border-dashed border-foreground/40 pt-3 text-xs">
 							<div class="flex justify-between">
-								<span>Uang Diterima</span>
-								<span>{rupiah(receiptOrder.cash_received_cents)}</span>
+								<span>Subtotal</span>
+								<span>{rupiah(receiptOrder.total_cents)}</span>
 							</div>
-							<div class="flex justify-between font-bold">
-								<span>Kembalian</span>
-								<span>{rupiah(receiptOrder.cash_change_cents ?? 0)}</span>
+							<div class="flex justify-between gap-2">
+								<span>Biaya Komisi</span>
+								<span class="text-right">{comm.ownerValueLabel}</span>
 							</div>
-						{/if}
-					</div>
+							<div class="flex justify-between pt-1 text-sm font-extrabold">
+								<span>TOTAL</span>
+								<span>{rupiah(receiptOrder.total_cents)}</span>
+							</div>
+							<div class="flex justify-between">
+								<span>Metode Bayar</span>
+								<span class="font-bold uppercase">
+									{receiptOrder.pay_method === 'cash' ? 'TUNAI' : 'QRIS'} (LUNAS)
+								</span>
+							</div>
+							{#if receiptOrder.pay_method === 'cash' && receiptOrder.cash_received_cents !== null}
+								<div class="flex justify-between">
+									<span>Uang Diterima</span>
+									<span>{rupiah(receiptOrder.cash_received_cents)}</span>
+								</div>
+								<div class="flex justify-between font-bold">
+									<span>Kembalian</span>
+									<span>{rupiah(receiptOrder.cash_change_cents ?? 0)}</span>
+								</div>
+							{/if}
+						</div>
+					{/await}
 
 					<p class="mt-4 border-t border-dashed border-foreground/30 pt-3 text-center text-xs text-muted-foreground">
 						Terima kasih telah memesan di Dadar Mercon
