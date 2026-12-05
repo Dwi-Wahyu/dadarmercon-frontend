@@ -63,7 +63,7 @@
 	let noteOpen = $state(false);
 
 	let mainWidth = $state(1024);
-	let posMainEl: HTMLElement | undefined = $state();
+	let posSlideEl: HTMLElement | undefined = $state();
 	let swipeBackPx = $state(0);
 	let isMobile = $state(false);
 	let dockOpen = $state(true);
@@ -643,13 +643,12 @@
 {/snippet}
 
 <main
-	bind:this={posMainEl}
 	bind:clientWidth={mainWidth}
 	use:swipeHorizontal={{
 		allowLeft: false,
 		allowRight: true,
 		disabled: () => sheetOpen || pickerItem !== null || paymentOpen || receiptOrder !== null,
-		translateTarget: () => posMainEl,
+		translateTarget: () => posSlideEl,
 		onDrag: (dx) => {
 			swipeBackPx = Math.max(0, dx);
 		},
@@ -658,7 +657,7 @@
 			goto('/owner/orders');
 		}
 	}}
-	class="no-print relative flex min-h-0 flex-1 touch-pan-y bg-background will-change-transform"
+	class="no-print relative flex min-h-0 flex-1 touch-pan-y bg-background"
 >
 	{#if swipeBackPx > 24}
 		<div
@@ -689,8 +688,9 @@
 				(!q || i.name.toLowerCase().includes(q))
 		)}
 
-		<!-- KATALOG -->
-		<section class="flex min-w-0 flex-1 flex-col md:min-h-0">
+		<div bind:this={posSlideEl} class="flex min-h-0 min-w-0 flex-1">
+			<!-- KATALOG -->
+			<section class="flex min-w-0 flex-1 flex-col md:min-h-0">
 			<!-- TOOLBAR + KATEGORI -->
 			<div
 				class="z-20 flex shrink-0 flex-col gap-3 border-b border-border bg-card px-4 py-3 max-md:sticky max-md:top-0 lg:px-6"
@@ -886,16 +886,17 @@
 			</ul>
 		</section>
 
-		<!-- PANEL DOCKED (>=860px) -->
-		{#if docked}
-			<aside
-				aria-labelledby="ticket-title"
-				style="width: {PANEL_W}px"
-				class="flex h-full min-h-0 shrink-0 flex-col border-l border-border bg-card"
-			>
-				{@render orderSummary(stock, stockCheck, menu.items, menu.addons)}
-			</aside>
-		{/if}
+			<!-- PANEL DOCKED (>=860px) -->
+			{#if docked}
+				<aside
+					aria-labelledby="ticket-title"
+					style="width: {PANEL_W}px"
+					class="flex h-full min-h-0 shrink-0 flex-col border-l border-border bg-card"
+				>
+					{@render orderSummary(stock, stockCheck, menu.items, menu.addons)}
+				</aside>
+			{/if}
+		</div>
 
 		<!-- MOBILE: floating cart bar -->
 		{#if isMobile && !sheetOpen}
