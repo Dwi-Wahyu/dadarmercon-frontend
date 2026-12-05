@@ -48,7 +48,7 @@ sw.addEventListener('fetch', (event) => {
 });
 
 sw.addEventListener('push', (event) => {
-	let data = {
+	const data = {
 		title: 'Dadar Mercon',
 		body: 'Ada pembaruan pesanan.',
 		url: '/',
@@ -56,38 +56,76 @@ sw.addEventListener('push', (event) => {
 	};
 	try {
 		if (event.data) {
-			data = { ...data, ...event.data.json() };
+			const parsed = event.data.json() as Partial<typeof data>;
+			if (typeof parsed.title === 'string' && parsed.title.trim()) data.title = parsed.title.trim();
+			if (typeof parsed.body === 'string' && parsed.body.trim()) data.body = parsed.body.trim();
+			if (typeof parsed.url === 'string' && parsed.url.trim()) data.url = parsed.url.trim();
+			if (typeof parsed.tag === 'string' && parsed.tag.trim()) data.tag = parsed.tag.trim();
 		}
 	} catch {
 		if (event.data) {
-			data.body = event.data.text();
+			const text = event.data.text().trim();
+			if (text) data.body = text;
 		}
 	}
 
+	// iOS Safari strictly requires calling showNotification() inside event.waitUntil() on every push.
 	event.waitUntil(
-		sw.registration.showNotification(data.title, {
-			body: data.body,
-			icon: '/favicon.png',
-			badge: '/favicon.png',
-			tag: data.tag,
-			data: { url: data.url }
-		})
+		sw.registration
+			.showNotification(data.title, {
+				body: data.body,
+				icon: '/favicon.png',
+				badge: '/favicon.png',
+				tag: data.tag,
+				data: { url: data.url }
+			})
+			.catch(() =>
+				sw.registration.showNotification('Dadar Mercon', {
+					body: 'Ada pembaruan pesanan.',
+					icon: '/favicon.png',
+					tag: 'dadarmercon-fallback'
+				})
+			)
 	);
 });
 
 sw.addEventListener('notificationclick', (event) => {
 	event.notification.close();
-	const targetUrl = (event.notification.data as { url?: string } | undefined)?.url || '/';
+	const rawUrl = (event.notification.data as { url?: string } | undefined)?.url || '/';
+	const targetUrl = new URL(rawUrl, sw.location.origin).href;
 
 	event.waitUntil(
-		sw.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
+		(async () => {
+			const clients = await sw.clients.matchAll({
+				type: 'window',
+				includeUncontrolled: true
+			});
 			for (const client of clients) {
 				if ('focus' in client) {
-					client.navigate(targetUrl);
-					return client.focus();
+					await client.focus().catch(() => {});
+					if ('navigate' in client) {
+						await client.navigate(targetUrl).catch(() => {});
+					}
+					return;
 				}
 			}
 			return sw.clients.openWindow(targetUrl);
-		})
+		})()
+	);
+});
+
+sw.addEventListener('pushsubscriptionchange', (event) => {
+	const swEvent = event as ExtendableEvent & {
+		oldSubscription?: PushSubscription;
+	};
+	const key = swEvent.oldSubscription?.options?.applicationServerKey;
+	if (!key) return;
+	swEvent.waitUntil(
+		sw.registration.pushManager
+			.subscribe({
+				userVisibleOnly: true,
+				applicationServerKey: key
+			})
+			.catch(() => undefined)
 	);
 });
