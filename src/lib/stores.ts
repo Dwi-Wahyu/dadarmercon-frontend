@@ -254,3 +254,6 @@ export function clearAuthSession() {
 	authSession.set(null);
 	if (browser) localStorage.removeItem(AUTH_KEY);
 }
+
+// UI state for Owner Manajemen Order Focus Mode (hides top header + mobile bottom bar)
+export const ownerFocusMode = writable<boolean>(false);

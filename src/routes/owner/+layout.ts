@@ -1,5 +1,6 @@
 import { browser } from '$app/environment';
 import { apiFetch } from '$lib/api';
+import { wibYmd } from '$lib/format';
 import { authSession } from '$lib/stores';
 import type { AdminConfig, AdminDispute, AdminOrder, AdminReview } from '$lib/types';
 import { get } from 'svelte/store';
@@ -11,6 +12,10 @@ export type OwnerBadges = {
 	verifyCount: number;
 	openDisputes: number;
 	pendingReviews: number;
+	waitingOrders: Pick<
+		AdminOrder,
+		'id' | 'queue_number' | 'customer_name' | 'total_cents' | 'payment_status' | 'status'
+	>[];
 };
 
 export const load: LayoutLoad = async ({ fetch, url, depends }) => {
@@ -23,7 +28,12 @@ export const load: LayoutLoad = async ({ fetch, url, depends }) => {
 	if (!browser || isLogin || !session) {
 		return {
 			adminConfig: Promise.resolve(null as AdminConfig | null),
-			badges: Promise.resolve({ verifyCount: 0, openDisputes: 0, pendingReviews: 0 } as OwnerBadges)
+			badges: Promise.resolve({
+				verifyCount: 0,
+				openDisputes: 0,
+				pendingReviews: 0,
+				waitingOrders: []
+			} as OwnerBadges)
 		};
 	}
 
@@ -31,11 +41,15 @@ export const load: LayoutLoad = async ({ fetch, url, depends }) => {
 		() => null
 	);
 
+	const todayYmd = wibYmd();
 	const badges = Promise.all([
-		apiFetch<{ items: AdminOrder[] }>('/api/admin/orders?status=waiting&per_page=100', {
-			auth: true,
-			fetchFn: fetch
-		}).catch(() => ({ items: [] as AdminOrder[] })),
+		apiFetch<{ items: AdminOrder[] }>(
+			`/api/admin/orders?status=waiting&payment_status=claimed,paid,rejected&date_from=${todayYmd}&date_to=${todayYmd}&per_page=100`,
+			{
+				auth: true,
+				fetchFn: fetch
+			}
+		).catch(() => ({ items: [] as AdminOrder[] })),
 		apiFetch<{ items: AdminDispute[] }>('/api/admin/disputes?per_page=100', {
 			auth: true,
 			fetchFn: fetch
@@ -44,18 +58,29 @@ export const load: LayoutLoad = async ({ fetch, url, depends }) => {
 			auth: true,
 			fetchFn: fetch
 		}).catch(() => ({ items: [] as AdminReview[] }))
-	]).then(([ordRes, dispRes, revRes]) => ({
-		verifyCount: ordRes.items.filter(
-			(o) => o.payment_status === 'claimed' || (o.payment_status === 'unpaid' && o.status === 'waiting')
-		).length,
-		openDisputes: dispRes.items.filter(
-			(d) =>
-				d.status === 'open' ||
-				d.status === 'reviewing' ||
-				(d.status === 'approved' && !d.sent_at)
-		).length,
-		pendingReviews: revRes.items.filter((r) => r.status === 'pending').length
-	}));
+	]).then(([ordRes, dispRes, revRes]) => {
+		const waitingOrders = ordRes.items
+			.filter((o) => o.status === 'waiting' && o.payment_status !== 'unpaid')
+			.map((o) => ({
+				id: o.id,
+				queue_number: o.queue_number,
+				customer_name: o.customer_name,
+				total_cents: o.total_cents,
+				payment_status: o.payment_status,
+				status: o.status
+			}));
+		return {
+			verifyCount: waitingOrders.length,
+			openDisputes: dispRes.items.filter(
+				(d) =>
+					d.status === 'open' ||
+					d.status === 'reviewing' ||
+					(d.status === 'approved' && !d.sent_at)
+			).length,
+			pendingReviews: revRes.items.filter((r) => r.status === 'pending').length,
+			waitingOrders
+		};
+	});
 
 	return {
 		adminConfig,

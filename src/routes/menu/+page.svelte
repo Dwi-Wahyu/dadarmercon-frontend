@@ -1,7 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { fade, fly } from 'svelte/transition';
-	import { cubicOut } from 'svelte/easing';
+	import { fade } from 'svelte/transition';
 	import { goto, invalidate } from '$app/navigation';
 	import {
 		ArrowLeft,
@@ -15,9 +14,11 @@
 		UtensilsCrossed,
 		X
 	} from 'lucide-svelte';
+	import DrawerHandle from '$lib/components/DrawerHandle.svelte';
 	import Skeleton from '$lib/components/Skeleton.svelte';
 	import QtyStepper from '$lib/components/QtyStepper.svelte';
 	import { createAsyncResource } from '$lib/async.svelte';
+	import { sheetSlide, swipeSheet } from '$lib/drawer';
 	import { rupiah } from '$lib/format';
 	import { computeStockHelper, lowStockLabel } from '$lib/stock';
 	import { addToCart, cartCount, cartLines, cartTotalCents, setCartQty } from '$lib/stores';
@@ -560,15 +561,17 @@
 		onclick={() => (openedItem = null)}
 	>
 		<div
-			transition:fly={{ y: 360, duration: 250, opacity: 1, easing: cubicOut }}
+			transition:sheetSlide={{ variant: 'bottom' }}
+			use:swipeSheet={{ variant: 'bottom', onClose: () => (openedItem = null) }}
 			role="dialog"
 			aria-modal="true"
 			aria-labelledby="detail-title"
 			tabindex="-1"
 			onclick={(e) => e.stopPropagation()}
 			onkeydown={(e) => e.stopPropagation()}
-			class="flex max-h-[92dvh] w-full max-w-md flex-col overflow-hidden rounded-t-[28px] bg-background shadow-2xl"
+			class="relative flex max-h-[92dvh] w-full max-w-md flex-col overflow-hidden rounded-t-[28px] bg-background shadow-2xl"
 		>
+			<DrawerHandle always overlay />
 			<div class="relative shrink-0">
 				{#if item.image_url}
 					<img

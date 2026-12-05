@@ -1,10 +1,13 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { fade } from 'svelte/transition';
 	import { invalidate } from '$app/navigation';
 	import { ImageOff, Loader2, Scale, Search, X } from 'lucide-svelte';
+	import DrawerHandle from '$lib/components/DrawerHandle.svelte';
 	import Skeleton from '$lib/components/Skeleton.svelte';
 	import { createAsyncResource } from '$lib/async.svelte';
 	import { apiFetch, ApiError } from '$lib/api';
+	import { sheetSlide, swipeSheet } from '$lib/drawer';
 	import { dateTimeOf, queueLabel, rupiah } from '$lib/format';
 	import { toast } from '$lib/toast.svelte';
 	import { authSession } from '$lib/stores';
@@ -283,7 +286,7 @@
 					type="search"
 					aria-label="Cari kode order atau nama"
 					bind:value={query}
-					placeholder="Cari kode order (mis. DM-6571) atau nama..."
+					placeholder="Cari kode order (mis. DM-051226-6571) atau nama..."
 					class="h-9 w-full rounded-lg border border-border bg-card pr-3 pl-9 text-sm focus:border-primary focus:outline-none sm:max-w-md"
 				/>
 			</div>
@@ -345,6 +348,7 @@
 				{@const payout = d.status === 'approved'}
 				{@const isRefund = d.type === 'refund'}
 				<div
+					transition:fade={{ duration: 170 }}
 					class="fixed inset-0 z-50 flex flex-col justify-end bg-foreground/60 md:flex-row md:justify-end"
 					role="dialog"
 					aria-modal="true"
@@ -359,10 +363,13 @@
 					onclick={() => (selectedId = null)}
 				>
 					<div
-						class="flex max-h-[92dvh] w-full animate-[sheet-up_180ms_ease-out] flex-col overflow-hidden rounded-t-2xl border-t border-border bg-card md:h-full md:max-h-none md:max-w-lg md:animate-none md:rounded-none md:border-t-0 md:border-l"
+						transition:sheetSlide={{ variant: 'responsive-right' }}
+						use:swipeSheet={{ variant: 'responsive-right', onClose: () => (selectedId = null) }}
+						class="flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-2xl border-t border-border bg-card md:h-full md:max-h-none md:max-w-lg md:rounded-none md:border-t-0 md:border-l"
 						role="presentation"
 						onclick={(e) => e.stopPropagation()}
 					>
+						<DrawerHandle />
 						<div class="flex shrink-0 items-start justify-between gap-3 border-b border-border px-5 py-4">
 							<div class="min-w-0">
 								<p class="font-mono text-xs font-semibold text-muted-foreground tabular-nums">

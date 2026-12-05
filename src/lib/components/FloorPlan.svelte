@@ -4,10 +4,14 @@
 	let {
 		floor,
 		selected = null,
+		highlightedTables = [],
+		tableBadges = {},
 		onSelect
 	}: {
 		floor: FloorPlan;
 		selected?: number | null;
+		highlightedTables?: number[];
+		tableBadges?: Record<number, string>;
 		onSelect?: (n: number) => void;
 	} = $props();
 
@@ -141,8 +145,18 @@
 	<!-- Interactive Tables -->
 	{#each floor.tables as s}
 		{@const active = selected === s.n}
-		{@const fill = active ? 'var(--color-primary)' : '#fff'}
-		{@const stroke = active ? 'var(--color-primary-strong)' : '#9a8584'}
+		{@const highlighted = !active && highlightedTables.includes(s.n)}
+		{@const badge = tableBadges[s.n]}
+		{@const fill = active
+			? 'var(--color-primary)'
+			: highlighted
+				? 'var(--color-waiting-soft)'
+				: '#fff'}
+		{@const stroke = active
+			? 'var(--color-primary-strong)'
+			: highlighted
+				? 'var(--color-waiting)'
+				: '#9a8584'}
 		{@const horizontal = s.w >= s.h}
 		<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 		<g
@@ -192,7 +206,7 @@
 
 			<!-- Table top -->
 			{#if s.kind === 'round'}
-				<circle r={s.w / 2} {fill} {stroke} stroke-width="1.3" />
+				<circle r={s.w / 2} {fill} {stroke} stroke-width={active || highlighted ? '1.8' : '1.3'} />
 			{:else}
 				<rect
 					x={-s.w / 2}
@@ -202,7 +216,7 @@
 					rx="3"
 					{fill}
 					{stroke}
-					stroke-width="1.3"
+					stroke-width={active || highlighted ? '1.8' : '1.3'}
 				/>
 			{/if}
 
@@ -212,10 +226,32 @@
 				dominant-baseline="central"
 				font-size="9.5"
 				font-weight="800"
-				fill={active ? '#fff' : '#450a0a'}
+				fill={active ? '#fff' : highlighted ? '#78350f' : '#450a0a'}
 			>
 				{s.n}
 			</text>
+
+			{#if badge}
+				<g transform="rotate({-s.r}) translate(0, {-Math.max(s.h, s.w) / 2 - 8})">
+					<rect
+						x="-15"
+						y="-6"
+						width="30"
+						height="11"
+						rx="5.5"
+						fill={active ? 'var(--color-primary-strong)' : 'var(--color-waiting)'}
+					/>
+					<text
+						text-anchor="middle"
+						dominant-baseline="central"
+						font-size="6.5"
+						font-weight="800"
+						fill="#fff"
+					>
+						{badge}
+					</text>
+				</g>
+			{/if}
 		</g>
 	{/each}
 </svg>

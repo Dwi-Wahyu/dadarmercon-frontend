@@ -116,6 +116,20 @@ export function tableLabel(tableId: string): string {
 	return `Lt.${floor} Meja ${num}`;
 }
 
+export function wibYmd(tsMsOrDate: number | Date = new Date()): string {
+	const d = typeof tsMsOrDate === 'number' ? new Date(tsMsOrDate) : tsMsOrDate;
+	const utcMs = d.getTime() + d.getTimezoneOffset() * 60_000;
+	const wib = new Date(utcMs + 7 * 3600_000);
+	const y = wib.getFullYear();
+	const m = String(wib.getMonth() + 1).padStart(2, '0');
+	const day = String(wib.getDate()).padStart(2, '0');
+	return `${y}-${m}-${day}`;
+}
+
+export function isSameWibDay(tsMs: number, refMs = Date.now()): boolean {
+	return wibYmd(tsMs) === wibYmd(refMs);
+}
+
 export function waHref(waNumber: string, text: string): string {
 	const cleaned = waNumber.replace(/[^0-9]/g, '');
 	return `https://wa.me/${cleaned}?text=${encodeURIComponent(text)}`;

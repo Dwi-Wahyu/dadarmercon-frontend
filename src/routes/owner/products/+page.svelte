@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { fade } from 'svelte/transition';
 	import { goto, invalidate } from '$app/navigation';
 	import { page } from '$app/state';
 	import {
@@ -22,9 +23,11 @@
 		X
 	} from 'lucide-svelte';
 	import CustomSelect from '$lib/components/CustomSelect.svelte';
+	import DrawerHandle from '$lib/components/DrawerHandle.svelte';
 	import Skeleton from '$lib/components/Skeleton.svelte';
 	import { createAsyncResource } from '$lib/async.svelte';
 	import { apiFetch, ApiError, uploadFileToPresignedUrl } from '$lib/api';
+	import { sheetSlide, swipeSheet } from '$lib/drawer';
 	import { dateTimeOf, rupiah } from '$lib/format';
 	import { prepareUploadImage, UPLOAD_RULES, validateUploadFile } from '$lib/image';
 	import { isItemTracked, LOW_STOCK } from '$lib/stock';
@@ -1414,6 +1417,7 @@
 			<!-- Menu Editor Drawer -->
 			{#if menuModal}
 				<div
+					transition:fade={{ duration: 170 }}
 					class="fixed inset-0 z-50 flex flex-col justify-end bg-foreground/60 md:flex-row md:justify-end"
 					role="dialog"
 					aria-modal="true"
@@ -1423,10 +1427,13 @@
 					onclick={() => (menuModal = false)}
 				>
 					<div
-						class="flex max-h-[92dvh] w-full animate-[sheet-up_180ms_ease-out] flex-col overflow-hidden rounded-t-2xl border-t border-border bg-card md:h-full md:max-h-none md:max-w-xl md:animate-[drawer-in-right_180ms_ease-out] md:rounded-none md:border-t-0 md:border-l"
+						transition:sheetSlide={{ variant: 'responsive-right' }}
+						use:swipeSheet={{ variant: 'responsive-right', onClose: () => (menuModal = false) }}
+						class="flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-2xl border-t border-border bg-card md:h-full md:max-h-none md:max-w-xl md:rounded-none md:border-t-0 md:border-l"
 						role="presentation"
 						onclick={(e) => e.stopPropagation()}
 					>
+						<DrawerHandle />
 						<div class="flex shrink-0 items-center justify-between gap-3 border-b border-border/80 px-5 py-4">
 							<h2 id="menu-drawer-title" class="font-display text-xl font-bold">
 								{editingMenuId ? 'Edit Menu' : 'Tambah Menu Baru'}
@@ -1575,6 +1582,7 @@
 			<!-- Addon Editor Drawer -->
 			{#if addonModal}
 				<div
+					transition:fade={{ duration: 170 }}
 					class="fixed inset-0 z-50 flex flex-col justify-end bg-foreground/60 md:flex-row md:justify-end"
 					role="dialog"
 					aria-modal="true"
@@ -1584,10 +1592,13 @@
 					onclick={() => (addonModal = false)}
 				>
 					<div
-						class="flex max-h-[92dvh] w-full animate-[sheet-up_180ms_ease-out] flex-col overflow-hidden rounded-t-2xl border-t border-border bg-card md:h-full md:max-h-none md:max-w-xl md:animate-[drawer-in-right_180ms_ease-out] md:rounded-none md:border-t-0 md:border-l"
+						transition:sheetSlide={{ variant: 'responsive-right' }}
+						use:swipeSheet={{ variant: 'responsive-right', onClose: () => (addonModal = false) }}
+						class="flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-2xl border-t border-border bg-card md:h-full md:max-h-none md:max-w-xl md:rounded-none md:border-t-0 md:border-l"
 						role="presentation"
 						onclick={(e) => e.stopPropagation()}
 					>
+						<DrawerHandle />
 						<div class="flex shrink-0 items-center justify-between gap-3 border-b border-border/80 px-5 py-4">
 							<h2 id="addon-drawer-title" class="font-display text-xl font-bold">
 								{editingAddonId ? 'Edit Add-on' : 'Tambah Add-on'}

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { fade } from 'svelte/transition';
 	import { invalidate } from '$app/navigation';
 	import {
 		ArrowRight,
@@ -23,10 +24,12 @@
 		UtensilsCrossed,
 		X
 	} from 'lucide-svelte';
+	import DrawerHandle from '$lib/components/DrawerHandle.svelte';
 	import QtyStepper from '$lib/components/QtyStepper.svelte';
 	import Skeleton from '$lib/components/Skeleton.svelte';
 	import { createAsyncResource } from '$lib/async.svelte';
 	import { apiFetch, ApiError } from '$lib/api';
+	import { sheetSlide, swipeSheet } from '$lib/drawer';
 	import { dateTimeOf, queueLabel, rupiah, tableLabel } from '$lib/format';
 	import { computeStockHelper, lowStockLabel, validateLinesStock } from '$lib/stock';
 	import { toast } from '$lib/toast.svelte';
@@ -887,6 +890,7 @@
 		<!-- MOBILE: bottom sheet -->
 		{#if isMobile && sheetOpen}
 			<div
+				transition:fade={{ duration: 170 }}
 				class="fixed inset-0 z-40 flex flex-col justify-end bg-foreground/55"
 				role="dialog"
 				aria-modal="true"
@@ -896,10 +900,13 @@
 				onclick={() => (sheetOpen = false)}
 			>
 				<div
-					class="flex h-[92dvh] w-full animate-[sheet-up_180ms_ease-out] flex-col overflow-hidden rounded-t-2xl border-t border-border bg-card"
+					transition:sheetSlide={{ variant: 'bottom' }}
+					use:swipeSheet={{ variant: 'bottom', onClose: () => (sheetOpen = false) }}
+					class="flex h-[92dvh] w-full flex-col overflow-hidden rounded-t-2xl border-t border-border bg-card"
 					role="presentation"
 					onclick={(e) => e.stopPropagation()}
 				>
+					<DrawerHandle always />
 					{@render orderSummary(stock, stockCheck, menu.items, menu.addons)}
 				</div>
 			</div>
@@ -926,6 +933,7 @@
 			)}
 			{@const subtotal = (currentPicker.price_cents + extra) * shownQty}
 			<div
+				transition:fade={{ duration: 170 }}
 				class="fixed inset-0 z-50 flex items-end justify-center bg-foreground/55 p-0 sm:items-center sm:p-4"
 				role="dialog"
 				aria-modal="true"
@@ -935,10 +943,13 @@
 				onclick={() => (pickerItem = null)}
 			>
 				<div
-					class="flex max-h-[90dvh] w-full max-w-md animate-[sheet-up_180ms_ease-out] flex-col overflow-hidden rounded-t-3xl border-2 border-border bg-card sm:rounded-3xl"
+					transition:sheetSlide={{ variant: 'sm-center' }}
+					use:swipeSheet={{ variant: 'sm-center', onClose: () => (pickerItem = null) }}
+					class="flex max-h-[90dvh] w-full max-w-md flex-col overflow-hidden rounded-t-3xl border-2 border-border bg-card sm:rounded-3xl"
 					role="presentation"
 					onclick={(e) => e.stopPropagation()}
 				>
+					<DrawerHandle breakpoint="sm" />
 					<div class="flex items-center gap-3 border-b border-border/80 p-4">
 						{#if currentPicker.image_url}
 							<img

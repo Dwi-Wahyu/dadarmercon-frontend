@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { fade } from 'svelte/transition';
 	import { goto } from '$app/navigation';
 	import {
 		Calendar,
@@ -16,10 +17,12 @@
 		ZoomOut
 	} from 'lucide-svelte';
 	import CustomSelect, { type SelectOption } from '$lib/components/CustomSelect.svelte';
+	import DrawerHandle from '$lib/components/DrawerHandle.svelte';
 	import RangeCalendar from '$lib/components/RangeCalendar.svelte';
 	import Skeleton from '$lib/components/Skeleton.svelte';
 	import { apiDownloadBlob } from '$lib/api';
 	import { createAsyncResource } from '$lib/async.svelte';
+	import { sheetSlide, swipeSheet } from '$lib/drawer';
 	import { dateTimeOf, queueLabel, rupiah, tableLabel, timeOf } from '$lib/format';
 	import { toast } from '$lib/toast.svelte';
 	import type { AdminOrder, Fulfillment } from '$lib/types';
@@ -885,6 +888,7 @@
 	{@const cancelled = o.status === 'cancelled'}
 	{@const cfg = configRes.data}
 	<div
+		transition:fade={{ duration: 170 }}
 		class="fixed inset-0 z-50 flex flex-col justify-end bg-foreground/60 md:flex-row md:justify-end print:static print:bg-white"
 		role="dialog"
 		aria-modal="true"
@@ -896,10 +900,15 @@
 		onclick={() => (detailOrder = null)}
 	>
 		<div
-			class="flex max-h-[92dvh] w-full animate-[sheet-up_180ms_ease-out] flex-col overflow-hidden rounded-t-2xl border-t border-border bg-card md:h-full md:max-h-none md:max-w-lg md:animate-none md:rounded-none md:border-t-0 md:border-l print:max-h-none print:max-w-none print:border-0"
+			transition:sheetSlide={{ variant: 'responsive-right' }}
+			use:swipeSheet={{ variant: 'responsive-right', onClose: () => (detailOrder = null) }}
+			class="flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-2xl border-t border-border bg-card md:h-full md:max-h-none md:max-w-lg md:rounded-none md:border-t-0 md:border-l print:max-h-none print:max-w-none print:border-0"
 			role="presentation"
 			onclick={(e) => e.stopPropagation()}
 		>
+			<div class="no-print md:hidden">
+				<DrawerHandle always />
+			</div>
 			<div class="no-print flex shrink-0 items-center justify-between gap-3 border-b border-border/80 px-5 py-4">
 				<div>
 					<div class="flex items-center gap-2">

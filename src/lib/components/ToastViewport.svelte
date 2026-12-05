@@ -78,12 +78,29 @@
 			<span class="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg {tone.badge}">
 				<Icon class="size-4" strokeWidth={2.5} aria-hidden="true" />
 			</span>
-			<div class="min-w-0 flex-1 pt-0.5">
-				<p class="text-[13.5px] leading-snug font-semibold">{item.title}</p>
-				{#if item.description}
-					<p class="mt-0.5 text-xs text-muted-foreground">{item.description}</p>
-				{/if}
-			</div>
+			{#if item.onClick}
+				<button
+					type="button"
+					onclick={() => {
+						const cb = item.onClick;
+						toast.dismiss(item.id);
+						cb?.();
+					}}
+					class="min-w-0 flex-1 rounded-md pt-0.5 text-left transition-opacity hover:opacity-80 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+				>
+					<p class="text-[13.5px] leading-snug font-semibold">{item.title}</p>
+					{#if item.description}
+						<p class="mt-0.5 text-xs text-muted-foreground">{item.description}</p>
+					{/if}
+				</button>
+			{:else}
+				<div class="min-w-0 flex-1 pt-0.5">
+					<p class="text-[13.5px] leading-snug font-semibold">{item.title}</p>
+					{#if item.description}
+						<p class="mt-0.5 text-xs text-muted-foreground">{item.description}</p>
+					{/if}
+				</div>
+			{/if}
 			<button
 				type="button"
 				onclick={() => toast.dismiss(item.id)}

@@ -13,6 +13,7 @@
 		Copy,
 		Download,
 		Flag,
+		Flame,
 		History,
 		ImagePlus,
 		Info,
@@ -68,6 +69,7 @@
 		() => data.order,
 		() => page.params.id ?? ''
 	);
+	const cfgRes = createAsyncResource(() => data.config);
 
 	const REFUND_AUTO_CONFIRM_MS = 15 * 60 * 1000;
 	const RATING_WORDS = ['', 'Kurang', 'Cukup', 'Baik', 'Enak', 'Luar biasa'];
@@ -119,7 +121,33 @@
 	let pushLoading = $state(false);
 	let pushFeedback = $state('');
 	let notifDialogOpen = $state(false);
+	let busyDialogOpen = $state(false);
+	let busyDialogDismissedFor = $state<string | null>(null);
+	let lastBusyMode = $state<boolean | null>(null);
 	let refCopied = $state(false);
+
+	function dismissBusyDialog() {
+		busyDialogOpen = false;
+		if (orderRes.data?.id) {
+			busyDialogDismissedFor = orderRes.data.id;
+		}
+	}
+
+	$effect(() => {
+		const cfg = cfgRes.data;
+		const ord = orderRes.data;
+		if (!cfg || !ord) return;
+		const isActiveIncoming = ord.status === 'waiting' || ord.status === 'cooking';
+		if (cfg.busy_mode && lastBusyMode === false) {
+			busyDialogDismissedFor = null;
+		}
+		lastBusyMode = cfg.busy_mode;
+		if (cfg.busy_mode && isActiveIncoming && busyDialogDismissedFor !== ord.id) {
+			busyDialogOpen = true;
+		} else if (!cfg.busy_mode || !isActiveIncoming) {
+			busyDialogOpen = false;
+		}
+	});
 
 	const needsIOSInstall = $derived(isIOS && !isStandalone && !pushSupported);
 
@@ -478,7 +506,10 @@
 
 <svelte:window
 	onkeydown={(e) => {
-		if (notifDialogOpen && e.key === 'Escape') notifDialogOpen = false;
+		if (e.key === 'Escape') {
+			if (notifDialogOpen) notifDialogOpen = false;
+			if (busyDialogOpen) dismissBusyDialog();
+		}
 	}}
 />
 
@@ -576,6 +607,23 @@
 						{/if}
 					</section>
 				{/await}
+
+				<!-- Notice Mode Sibuk -->
+				{#if cfgRes.data?.busy_mode && (order.status === 'waiting' || order.status === 'cooking')}
+					<section
+						role="status"
+						aria-label="Informasi kedai sedang sibuk"
+						class="flex items-start gap-3 rounded-2xl border border-waiting/40 bg-waiting-soft px-4 py-3 text-sm text-waiting"
+					>
+						<Flame class="mt-0.5 size-5 shrink-0" aria-hidden="true" />
+						<div class="min-w-0">
+							<p class="font-bold">Kedai sedang sibuk</p>
+							<p class="mt-0.5 text-xs font-semibold text-waiting/90">
+								Antrean sedang padat, sehingga proses konfirmasi atau penyiapan makanan mungkin sedikit lebih lama.
+							</p>
+						</div>
+					</section>
+				{/if}
 
 				<!-- Opt-in Web Push -->
 				{#if (pushSupported || isIOS) && order.status !== 'done' && order.status !== 'cancelled'}
@@ -780,6 +828,57 @@
 									</button>
 								</div>
 							{/if}
+						</div>
+					</div>
+				{/if}
+
+				{#if busyDialogOpen && cfgRes.data?.busy_mode && (order.status === 'waiting' || order.status === 'cooking')}
+					<div
+						class="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-4 backdrop-blur-[2px] sm:items-center"
+						role="presentation"
+						onclick={dismissBusyDialog}
+					>
+						<div
+							role="dialog"
+							aria-modal="true"
+							aria-labelledby="busy-store-dialog-title"
+							tabindex="-1"
+							onclick={(e) => e.stopPropagation()}
+							onkeydown={(e) => {
+								if (e.key === 'Escape') dismissBusyDialog();
+							}}
+							class="w-full max-w-sm rounded-3xl border border-waiting/35 bg-card p-5 shadow-xl"
+						>
+							<div class="flex items-start justify-between gap-3">
+								<span class="grid size-12 place-items-center rounded-2xl bg-waiting-soft text-waiting">
+									<Flame class="size-6" aria-hidden="true" />
+								</span>
+								<button
+									type="button"
+									onclick={dismissBusyDialog}
+									class="grid size-10 place-items-center rounded-xl border border-border bg-background text-muted-foreground hover:text-foreground"
+									aria-label="Tutup dialog kedai sibuk"
+								>
+									<X class="size-4" aria-hidden="true" />
+								</button>
+							</div>
+							<h2 id="busy-store-dialog-title" class="mt-3 font-display text-xl font-bold text-foreground">
+								Kedai Sedang Sibuk
+							</h2>
+							<p class="mt-1.5 text-sm leading-relaxed text-muted-foreground">
+								Pesanan <strong class="text-foreground">#{order.ref}</strong> sudah kami terima.
+								Saat ini antrean di kedai sedang cukup padat sehingga verifikasi pembayaran maupun penyiapan makanan bisa memakan waktu sedikit lebih lama dari biasanya.
+							</p>
+							<p class="mt-2.5 rounded-xl bg-waiting-soft/75 px-3 py-2 text-xs font-semibold text-waiting">
+								Mohon tunggu ya — status pesananmu di halaman ini akan terus diperbarui secara langsung.
+							</p>
+							<button
+								type="button"
+								onclick={dismissBusyDialog}
+								class="mt-4 inline-flex min-h-11 w-full items-center justify-center rounded-xl bg-waiting px-4 font-display text-base font-semibold text-white transition-colors hover:bg-[#854d0e]"
+							>
+								Mengerti, Tetap Pantau
+							</button>
 						</div>
 					</div>
 				{/if}

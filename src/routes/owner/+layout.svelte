@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { fade } from 'svelte/transition';
 	import { goto, invalidate } from '$app/navigation';
 	import { page } from '$app/state';
 	import {
@@ -20,11 +21,14 @@
 		UtensilsCrossed,
 		X
 	} from 'lucide-svelte';
+	import DrawerHandle from '$lib/components/DrawerHandle.svelte';
 	import Logo from '$lib/components/Logo.svelte';
 	import { apiFetch } from '$lib/api';
-	import { getStoreOpenStatus } from '$lib/format';
+	import { sheetSlide, swipeSheet } from '$lib/drawer';
+	import { getStoreOpenStatus, queueLabel, rupiah } from '$lib/format';
 	import { playNotificationChime } from '$lib/sound';
-	import { authSession, clearAuthSession } from '$lib/stores';
+	import { authSession, clearAuthSession, ownerFocusMode } from '$lib/stores';
+	import { toast } from '$lib/toast.svelte';
 	import { wsClient } from '$lib/ws';
 	import { createAsyncResource } from '$lib/async.svelte';
 
@@ -39,6 +43,41 @@
 	const badgesRes = createAsyncResource(() => data.badges);
 
 	let isLogin = $derived(page.url.pathname === '/owner/login');
+	let isFocusMode = $derived(
+		$ownerFocusMode && page.url.pathname.startsWith('/owner/orders')
+	);
+
+	const toastedOrderIds = new Set<string>();
+	let badgesSeeded = false;
+
+	function triggerIncomingToast(opts: {
+		orderId: string;
+		queueNumber?: number;
+		customerName?: string;
+		totalCents?: number;
+		kind: 'claimed' | 'paid';
+	}) {
+		if (toastedOrderIds.has(opts.orderId)) return;
+		toastedOrderIds.add(opts.orderId);
+		const qNum = opts.queueNumber ?? 0;
+		const qText = qNum > 0 ? `#${queueLabel(qNum)}` : '';
+		const cust = opts.customerName?.trim() || 'Pelanggan';
+		const totalCents = opts.totalCents ?? 0;
+		const totalText = totalCents > 0 ? ` · ${rupiah(totalCents)}` : '';
+
+		toast({
+			tone: opts.kind === 'claimed' ? 'warning' : 'success',
+			title:
+				opts.kind === 'claimed'
+					? `Bukti Bayar Masuk ${qText}`.trim()
+					: `Pesanan Masuk (Lunas) ${qText}`.trim(),
+			description: `${cust}${totalText} — Ketuk untuk buka detail`,
+			duration: 8000,
+			onClick: () => {
+				goto(`/owner/orders?open=${encodeURIComponent(opts.orderId)}`);
+			}
+		});
+	}
 
 	onMount(() => {
 		try {
@@ -50,14 +89,44 @@
 		const unsub = wsClient.subscribe(async (msg) => {
 			if (isLogin || !$authSession) return;
 			const cfg = adminCfgRes.data;
-			if (msg.event === 'order.created' && (cfg?.sound_order ?? true)) {
-				playNotificationChime('order');
-			} else if (msg.event === 'payment.claimed' && (cfg?.sound_proof ?? true)) {
-				playNotificationChime('proof');
+			let deviceSoundActive = true;
+			try {
+				deviceSoundActive = localStorage.getItem('dm_owner_sound') !== '0';
+			} catch {
+				deviceSoundActive = true;
 			}
-			if (
+			if (deviceSoundActive) {
+				if (msg.event === 'order.created' && (cfg?.sound_order ?? true)) {
+					playNotificationChime('order');
+				} else if (msg.event === 'payment.claimed' && (cfg?.sound_proof ?? true)) {
+					playNotificationChime('proof');
+				}
+			}
+
+			const payload = msg.payload ?? {};
+			const orderId = typeof payload.order_id === 'string' ? payload.order_id : null;
+			const isClaimedOrder = msg.event === 'payment.claimed' && orderId;
+			const isPaidOrder =
+				msg.event === 'order.created' &&
+				orderId &&
+				(payload.payment_status === 'paid' || payload.payment_status === 'claimed');
+
+			const isOwnPosSubmit =
+				msg.event === 'order.created' && page.url.pathname === '/owner/pos';
+
+			if ((isClaimedOrder || (isPaidOrder && !isOwnPosSubmit)) && orderId) {
+				triggerIncomingToast({
+					orderId,
+					queueNumber: typeof payload.queue_number === 'number' ? payload.queue_number : 0,
+					customerName:
+						typeof payload.customer_name === 'string' ? payload.customer_name : 'Pelanggan',
+					totalCents: typeof payload.total_cents === 'number' ? payload.total_cents : 0,
+					kind: isClaimedOrder ? 'claimed' : 'paid'
+				});
+			}
+
+			const shouldInvalidateBadges =
 				[
-					'order.created',
 					'order.status_changed',
 					'payment.claimed',
 					'payment.verified',
@@ -65,15 +134,78 @@
 					'order.cancelled',
 					'dispute.updated',
 					'review.created'
-				].includes(msg.event)
-			) {
+				].includes(msg.event) || isPaidOrder;
+
+			if (shouldInvalidateBadges) {
 				invalidate('app:owner-badges');
 			}
 			if (msg.event === 'store.config_updated') {
 				invalidate('app:admin-config');
 			}
 		});
-		return () => unsub();
+
+		const unsubReconnect = wsClient.onReconnect(() => {
+			if (!isLogin && $authSession) {
+				invalidate('app:owner-badges');
+			}
+		});
+
+		const onVisible = () => {
+			if (document.visibilityState === 'visible' && !isLogin && $authSession) {
+				wsClient.ensureConnected();
+				invalidate('app:owner-badges');
+			}
+		};
+		document.addEventListener('visibilitychange', onVisible);
+
+		const pollTimer = window.setInterval(() => {
+			if (!isLogin && $authSession && !wsClient.isConnected) {
+				wsClient.ensureConnected();
+				invalidate('app:owner-badges');
+			}
+		}, 12000);
+
+		return () => {
+			unsub();
+			unsubReconnect();
+			document.removeEventListener('visibilitychange', onVisible);
+			window.clearInterval(pollTimer);
+		};
+	});
+
+	$effect(() => {
+		if (!page.url.pathname.startsWith('/owner/orders') && $ownerFocusMode) {
+			ownerFocusMode.set(false);
+		}
+	});
+
+	$effect(() => {
+		if (isLogin || !$authSession) {
+			badgesSeeded = false;
+			toastedOrderIds.clear();
+			return;
+		}
+		const list = badgesRes.data?.waitingOrders;
+		if (!list) return;
+		if (!badgesSeeded) {
+			for (const o of list) toastedOrderIds.add(o.id);
+			badgesSeeded = true;
+			return;
+		}
+		for (const o of list) {
+			if (
+				!toastedOrderIds.has(o.id) &&
+				(o.payment_status === 'claimed' || o.payment_status === 'paid')
+			) {
+				triggerIncomingToast({
+					orderId: o.id,
+					queueNumber: o.queue_number,
+					customerName: o.customer_name,
+					totalCents: o.total_cents,
+					kind: o.payment_status === 'claimed' ? 'claimed' : 'paid'
+				});
+			}
+		}
 	});
 
 	$effect(() => {
@@ -257,11 +389,12 @@
 	{@render children()}
 {:else if $authSession}
 	<div class="flex h-dvh overflow-hidden bg-background">
-		<!-- >=1024px: sidebar penuh (232px) atau icon rail (64px) saat ditutup -->
-		<aside
-			aria-label="Navigasi pemilik kedai"
-			class="no-print relative z-40 hidden shrink-0 lg:block"
-		>
+		{#if !isFocusMode}
+			<!-- >=1024px: sidebar penuh (232px) atau icon rail (64px) saat ditutup -->
+			<aside
+				aria-label="Navigasi pemilik kedai"
+				class="no-print relative z-40 hidden shrink-0 lg:block"
+			>
 			{#if collapsed}
 				<!-- Icon Rail (64px) -->
 				<div class="flex h-dvh w-16 flex-col items-center border-r border-border bg-card py-3">
@@ -518,30 +651,35 @@
 					</div>
 				</div>
 			{/if}
-		</aside>
+			</aside>
+		{/if}
 
 		<!-- Area kerja: header + konten (persisten) -->
 		<div class="flex min-w-0 flex-1 flex-col">
-			<header class="no-print h-14 w-full shrink-0 border-b border-border bg-card">
-				<div class="flex h-full items-center gap-3 px-4 lg:px-6">
-					<!-- Hanya tampil di desktop (>=1024px); mobile & tablet memakai bottombar -->
-					<button
-						type="button"
-						onclick={toggleSidebar}
-						class="relative hidden size-11 shrink-0 place-items-center rounded-md border border-border bg-background text-foreground transition-colors hover:bg-primary/10 lg:grid"
-						aria-label="Buka atau tutup menu navigasi"
-						title="Menu navigasi"
-					>
-						<PanelLeft class="size-5" aria-hidden="true" />
-					</button>
-					<h1 class="truncate font-display text-lg leading-tight font-bold md:text-xl">
-						{activeNav.title ?? activeNav.label}
-					</h1>
-				</div>
-			</header>
+			{#if !isFocusMode}
+				<header class="no-print h-14 w-full shrink-0 border-b border-border bg-card">
+					<div class="flex h-full items-center gap-3 px-4 lg:px-6">
+						<!-- Hanya tampil di desktop (>=1024px); mobile & tablet memakai bottombar -->
+						<button
+							type="button"
+							onclick={toggleSidebar}
+							class="relative hidden size-11 shrink-0 place-items-center rounded-md border border-border bg-background text-foreground transition-colors hover:bg-primary/10 lg:grid"
+							aria-label="Buka atau tutup menu navigasi"
+							title="Menu navigasi"
+						>
+							<PanelLeft class="size-5" aria-hidden="true" />
+						</button>
+						<h1 class="truncate font-display text-lg leading-tight font-bold md:text-xl">
+							{activeNav.title ?? activeNav.label}
+						</h1>
+					</div>
+				</header>
+			{/if}
 
 			<div
-				class="relative flex min-h-0 flex-1 flex-col max-lg:block max-lg:overflow-y-auto max-lg:pb-[calc(4.5rem+env(safe-area-inset-bottom))]"
+				class="relative flex min-h-0 flex-1 flex-col max-lg:block max-lg:overflow-y-auto {isFocusMode
+					? 'max-lg:pb-4'
+					: 'max-lg:pb-[calc(4.5rem+env(safe-area-inset-bottom))]'}"
 			>
 				{#key activeNav.id}
 					<div class="flex min-h-0 flex-1 animate-[page-in_140ms_ease-out] flex-col max-lg:block">
@@ -552,10 +690,11 @@
 		</div>
 
 		<!-- MOBILE & TABLET (<1024px): Bottom Navigation 5 tab -->
-		<nav
-			aria-label="Navigasi bawah owner"
-			class="no-print fixed inset-x-0 bottom-0 z-30 border-t border-border bg-card pb-[env(safe-area-inset-bottom)] lg:hidden"
-		>
+		{#if !isFocusMode}
+			<nav
+				aria-label="Navigasi bawah owner"
+				class="no-print fixed inset-x-0 bottom-0 z-30 border-t border-border bg-card pb-[env(safe-area-inset-bottom)] lg:hidden"
+			>
 			<div class="grid grid-cols-5 px-1 py-1">
 				{#each mobilePrimaryTabs as item (item.id)}
 					{@const active = item.id === activeNav.id && !moreSheetOpen}
@@ -609,11 +748,13 @@
 					</span>
 				</button>
 			</div>
-		</nav>
+			</nav>
+		{/if}
 
 		<!-- MOBILE & TABLET "LAINNYA" BOTTOM SHEET -->
 		{#if moreSheetOpen}
 			<div
+				transition:fade={{ duration: 170 }}
 				class="no-print fixed inset-0 z-50 flex flex-col justify-end bg-foreground/55 lg:hidden"
 				role="dialog"
 				aria-modal="true"
@@ -623,11 +764,14 @@
 				onclick={() => (moreSheetOpen = false)}
 			>
 				<div
-					class="animate-[sheet-up_180ms_ease-out] rounded-t-2xl border-t border-border bg-card px-4 pt-3 pb-[max(1.25rem,env(safe-area-inset-bottom))]"
+					transition:sheetSlide={{ variant: 'bottom' }}
+					use:swipeSheet={{ variant: 'bottom', onClose: () => (moreSheetOpen = false) }}
+					class="rounded-t-2xl border-t border-border bg-card px-4 pt-1 pb-[max(1.25rem,env(safe-area-inset-bottom))]"
 					onclick={(e) => e.stopPropagation()}
 					role="presentation"
 				>
-					<div class="flex items-center justify-between gap-3 pb-3">
+					<DrawerHandle always />
+					<div class="flex items-center justify-between gap-3 pt-1 pb-3">
 						<h2 id="more-sheet-title" class="font-display text-lg font-bold">Lainnya</h2>
 						<button
 							type="button"

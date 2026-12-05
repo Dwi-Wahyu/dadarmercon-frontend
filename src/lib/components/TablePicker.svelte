@@ -1,6 +1,6 @@
 <script lang="ts">
 	import type { FloorPlan } from '$lib/types';
-	import FloorPlanSvg from './FloorPlan.svelte';
+	import PinchZoomMap from './PinchZoomMap.svelte';
 	import { exitLandscape, isPortrait } from '$lib/landscape';
 	import { Check, ChevronRight, MapPin, X } from 'lucide-svelte';
 
@@ -123,10 +123,11 @@
 		aria-modal="true"
 		aria-labelledby="picker-title"
 	>
-		<div class="relative min-w-0 flex-1 p-2">
+		<div class="relative min-w-0 flex-1 overflow-hidden p-2">
 			{#key activeFloor.id}
-				<FloorPlanSvg
+				<PinchZoomMap
 					floor={activeFloor}
+					rotated90={$isPortrait}
 					selected={pickedFloor === activeFloor.id ? pickedNum : null}
 					onSelect={(n) => {
 						pickedFloor = activeFloor.id;

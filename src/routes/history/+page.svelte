@@ -173,7 +173,7 @@
 					id="track-code"
 					bind:value={trackCode}
 					oninput={() => (trackError = '')}
-					placeholder="Masukkan kode order (contoh: DM-4928)"
+					placeholder="Masukkan kode order (contoh: DM-051226-4928)"
 					autocapitalize="characters"
 					aria-invalid={Boolean(trackError)}
 					class="min-h-11 min-w-0 flex-1 rounded-xl border-2 border-border bg-background px-3 text-sm uppercase outline-none focus:border-primary aria-[invalid=true]:border-[#DC2626]"

@@ -30,6 +30,10 @@ class WsClient {
 	private hasConnectedOnce = false;
 	private visibilityBound = false;
 
+	get isConnected(): boolean {
+		return this.ws?.readyState === WebSocket.OPEN;
+	}
+
 	start() {
 		if (!browser || this.started) return;
 		this.started = true;

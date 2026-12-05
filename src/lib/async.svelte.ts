@@ -5,6 +5,7 @@ export type AsyncResource<T> = {
 	readonly error: unknown;
 	readonly loading: boolean;
 	readonly refreshing: boolean;
+	mutate: (updater: (prev: T) => T) => void;
 };
 
 /**
@@ -69,6 +70,14 @@ export function createAsyncResource<T>(
 		},
 		get refreshing() {
 			return refreshing;
+		},
+		mutate(updater: (prev: T) => T) {
+			if (data === undefined) return;
+			seq++;
+			data = updater(data);
+			error = undefined;
+			loading = false;
+			refreshing = false;
 		}
 	};
 }

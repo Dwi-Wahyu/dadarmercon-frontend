@@ -26,6 +26,7 @@ export interface PublicConfig {
 	qris_nmid: string;
 	qris_image_url: string | null;
 	open_mode: OpenMode;
+	busy_mode: boolean;
 	closed_note: string;
 	pay_window_minutes: number;
 	prep_minutes: number;
@@ -46,6 +47,7 @@ export interface AdminConfig {
 	qris_image_key: string | null;
 	qris_image_url: string | null;
 	open_mode: OpenMode;
+	busy_mode: boolean;
 	closed_note: string;
 	pay_window_minutes: number;
 	prep_minutes: number;

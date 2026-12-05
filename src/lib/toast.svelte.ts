@@ -5,6 +5,7 @@ export type ToastOptions = {
 	description?: string;
 	tone?: ToastTone;
 	duration?: number;
+	onClick?: () => void;
 };
 
 export type ToastItem = ToastOptions & {
@@ -32,14 +33,30 @@ function push(opts: ToastOptions): number {
 
 const make =
 	(tone: ToastTone) =>
-	(title: string, description?: string, opts?: Pick<ToastOptions, 'duration'>) =>
+	(title: string, description?: string, opts?: Pick<ToastOptions, 'duration' | 'onClick'>) =>
 		push({ title, description, tone, ...opts });
 
 type ToastApi = ((opts: ToastOptions) => number) & {
-	success: (title: string, description?: string, opts?: Pick<ToastOptions, 'duration'>) => number;
-	error: (title: string, description?: string, opts?: Pick<ToastOptions, 'duration'>) => number;
-	warning: (title: string, description?: string, opts?: Pick<ToastOptions, 'duration'>) => number;
-	info: (title: string, description?: string, opts?: Pick<ToastOptions, 'duration'>) => number;
+	success: (
+		title: string,
+		description?: string,
+		opts?: Pick<ToastOptions, 'duration' | 'onClick'>
+	) => number;
+	error: (
+		title: string,
+		description?: string,
+		opts?: Pick<ToastOptions, 'duration' | 'onClick'>
+	) => number;
+	warning: (
+		title: string,
+		description?: string,
+		opts?: Pick<ToastOptions, 'duration' | 'onClick'>
+	) => number;
+	info: (
+		title: string,
+		description?: string,
+		opts?: Pick<ToastOptions, 'duration' | 'onClick'>
+	) => number;
 	dismiss: (id: number) => void;
 	readonly items: ToastItem[];
 };

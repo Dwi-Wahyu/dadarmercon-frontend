@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { invalidate } from '$app/navigation';
+	import { fade } from 'svelte/transition';
+	import { invalidate, replaceState } from '$app/navigation';
+	import { page } from '$app/state';
 	import {
 		AlertTriangle,
 		Ban,
@@ -9,12 +11,17 @@
 		Bike,
 		Check,
 		ChefHat,
+		ChevronDown,
+		ClipboardList,
 		Clock3,
+		Flame,
 		Hand,
 		ImageOff,
 		Loader2,
 		MapPin,
+		Maximize2,
 		MessageSquareText,
+		Minimize2,
 		Package,
 		QrCode,
 		ReceiptText,
@@ -26,12 +33,15 @@
 		ZoomIn,
 		ZoomOut
 	} from 'lucide-svelte';
-	import FloorPlanSvg from '$lib/components/FloorPlan.svelte';
+	import DrawerHandle from '$lib/components/DrawerHandle.svelte';
+	import PinchZoomMap from '$lib/components/PinchZoomMap.svelte';
 	import Skeleton from '$lib/components/Skeleton.svelte';
 	import { createAsyncResource } from '$lib/async.svelte';
 	import { apiFetch, ApiError } from '$lib/api';
-	import { ago, dateTimeOf, queueLabel, rupiah, tableLabel, timeOf } from '$lib/format';
+	import { sheetSlide, swipeSheet } from '$lib/drawer';
+	import { ago, dateTimeOf, isSameWibDay, queueLabel, rupiah, tableLabel, timeOf } from '$lib/format';
 	import { getCurrentPushSubscription, isPushSupported, subscribeWebPush } from '$lib/push';
+	import { ownerFocusMode } from '$lib/stores';
 	import { toast } from '$lib/toast.svelte';
 	import { wsClient } from '$lib/ws';
 	import type { AdminOrder, Fulfillment } from '$lib/types';
@@ -39,6 +49,7 @@
 	let { data } = $props();
 
 	const ordersRes = createAsyncResource(() => data.orders);
+	const adminCfgRes = createAsyncResource(() => data.adminConfig);
 
 	type BoardColumn = 'waiting' | 'cooking' | 'cancelled';
 
@@ -94,6 +105,9 @@
 	let activeTab = $state<BoardColumn>('waiting');
 	let selectedOrderId = $state<string | null>(null);
 	let mapOrder = $state<AdminOrder | null>(null);
+	let deliveryMapOpen = $state(false);
+	let focusedDeliveryOrderId = $state<string | null>(null);
+	let deliveryCustomerMenuOpen = $state(false);
 	let mapFloorId = $state(2);
 	let busyKey = $state<string | null>(null);
 
@@ -106,11 +120,104 @@
 	let zoomOpen = $state(false);
 	let zoomScale = $state<1 | 1.75 | 2.5>(1.75);
 
-	// Sound & Push
+	// Sound, Push, Toolbar dropdowns, & Busy Mode
 	let soundActive = $state(true);
 	let pushSupported = $state(false);
 	let pushEnabled = $state(false);
 	let pushBusy = $state(false);
+	let busyModeSaving = $state(false);
+	let summaryMenuOpen = $state(false);
+	let notifMenuOpen = $state(false);
+	let summaryWrapEl: HTMLDivElement | undefined = $state();
+	let notifWrapEl: HTMLDivElement | undefined = $state();
+
+	const isBusyMode = $derived(Boolean(adminCfgRes.data?.busy_mode));
+
+	$effect(() => {
+		if (!summaryMenuOpen && !notifMenuOpen) return;
+		const onDown = (e: MouseEvent | TouchEvent) => {
+			const t = e.target as Node;
+			if (summaryMenuOpen && summaryWrapEl && !summaryWrapEl.contains(t)) {
+				summaryMenuOpen = false;
+			}
+			if (notifMenuOpen && notifWrapEl && !notifWrapEl.contains(t)) {
+				notifMenuOpen = false;
+			}
+		};
+		const onKey = (e: KeyboardEvent) => {
+			if (e.key === 'Escape') {
+				summaryMenuOpen = false;
+				notifMenuOpen = false;
+			}
+		};
+		document.addEventListener('mousedown', onDown);
+		document.addEventListener('touchstart', onDown);
+		document.addEventListener('keydown', onKey);
+		return () => {
+			document.removeEventListener('mousedown', onDown);
+			document.removeEventListener('touchstart', onDown);
+			document.removeEventListener('keydown', onKey);
+		};
+	});
+
+	async function toggleBusyMode() {
+		if (busyModeSaving) return;
+		const prevCfg = adminCfgRes.data;
+		const next = !isBusyMode;
+		busyModeSaving = true;
+		adminCfgRes.mutate((c) => (c ? { ...c, busy_mode: next } : c));
+		try {
+			await apiFetch('/api/config', {
+				method: 'PATCH',
+				auth: true,
+				body: JSON.stringify({ busy_mode: next })
+			});
+			toast.success(
+				next
+					? 'Mode Sibuk diaktifkan — pelanggan akan melihat pemberitahuan kedai sibuk.'
+					: 'Mode Sibuk dimatikan.'
+			);
+		} catch (err) {
+			if (prevCfg) adminCfgRes.mutate(() => prevCfg);
+			toast.error(err instanceof ApiError ? err.message : 'Gagal mengubah Mode Sibuk.');
+		} finally {
+			busyModeSaving = false;
+		}
+	}
+
+	const recentlyMutatedUntil = new Map<string, number>();
+
+	function markLocalMutation(orderId: string, ttlMs = 4500) {
+		recentlyMutatedUntil.set(orderId, Date.now() + ttlMs);
+	}
+
+	function isLocallyMutated(orderId: unknown): boolean {
+		if (typeof orderId !== 'string') return false;
+		const until = recentlyMutatedUntil.get(orderId);
+		if (!until) return false;
+		if (Date.now() > until) {
+			recentlyMutatedUntil.delete(orderId);
+			return false;
+		}
+		return true;
+	}
+
+	$effect(() => {
+		const openId = page.url.searchParams.get('open');
+		const items = ordersRes.data?.items;
+		if (!openId || !items) return;
+		const target = items.find((o) => o.id === openId);
+		if (target) {
+			openDrawer(target);
+			activeTab =
+				target.status === 'cooking'
+					? 'cooking'
+					: target.status === 'cancelled'
+						? 'cancelled'
+						: 'waiting';
+			replaceState('/owner/orders', page.state);
+		}
+	});
 
 	onMount(() => {
 		try {
@@ -121,16 +228,79 @@
 
 		const tick = setInterval(() => (nowMs = Date.now()), 1000);
 		const unsub = wsClient.subscribe((msg) => {
+			const payload = msg.payload ?? {};
+			const oid = typeof payload.order_id === 'string' ? payload.order_id : null;
+
+			if (oid && isLocallyMutated(oid)) {
+				return;
+			}
+
 			if (
-				[
-					'order.created',
-					'order.status_changed',
-					'payment.claimed',
-					'payment.verified',
-					'payment.rejected',
-					'order.cancelled',
-					'dispute.updated'
-				].includes(msg.event)
+				msg.event === 'order.status_changed' ||
+				msg.event === 'order.cancelled' ||
+				msg.event === 'payment.verified' ||
+				msg.event === 'payment.rejected'
+			) {
+				const existing = oid ? ordersRes.data?.items.find((o) => o.id === oid) : undefined;
+				if (existing && oid) {
+					ordersRes.mutate((prev) => ({
+						...prev,
+						items: prev.items.map((o) => {
+							if (o.id !== oid) return o;
+							if (msg.event === 'payment.verified') {
+								return {
+									...o,
+									payment_status: 'paid',
+									proof_reject_reason: null,
+									updated_at: Date.now()
+								};
+							}
+							if (msg.event === 'payment.rejected') {
+								return {
+									...o,
+									payment_status: 'rejected',
+									proof_reject_reason:
+										typeof payload.reject_reason === 'string'
+											? payload.reject_reason
+											: o.proof_reject_reason,
+									updated_at: Date.now()
+								};
+							}
+							if (msg.event === 'order.cancelled') {
+								return {
+									...o,
+									status: 'cancelled',
+									cancel_reason:
+										typeof payload.cancel_reason === 'string'
+											? payload.cancel_reason
+											: o.cancel_reason,
+									updated_at: Date.now()
+								};
+							}
+							const nextStatus =
+								typeof payload.status === 'string'
+									? (payload.status as AdminOrder['status'])
+									: o.status;
+							return {
+								...o,
+								status: nextStatus,
+								eta_at: typeof payload.eta_at === 'number' ? payload.eta_at : o.eta_at,
+								updated_at:
+									typeof payload.updated_at === 'number' ? payload.updated_at : Date.now()
+							};
+						})
+					}));
+					return;
+				}
+				invalidate('app:orders');
+				return;
+			}
+
+			if (
+				msg.event === 'payment.claimed' ||
+				msg.event === 'dispute.updated' ||
+				(msg.event === 'order.created' &&
+					(payload.payment_status === 'paid' || payload.payment_status === 'claimed'))
 			) {
 				invalidate('app:orders');
 			}
@@ -256,9 +426,44 @@
 	}
 
 	function openMapModal(order: AdminOrder) {
+		deliveryMapOpen = false;
 		mapOrder = order;
 		const p = parseTableFloor(order.table_id);
 		mapFloorId = p?.floor ?? 2;
+	}
+
+	function openDeliveryMap(deliveryOrders: AdminOrder[]) {
+		mapOrder = null;
+		deliveryMapOpen = true;
+		deliveryCustomerMenuOpen = false;
+		if (deliveryOrders.length > 0) {
+			const floor2Order = deliveryOrders.find((o) => parseTableFloor(o.table_id)?.floor === 2);
+			const chosen = floor2Order ?? deliveryOrders[0];
+			focusedDeliveryOrderId = chosen.id;
+			mapFloorId = parseTableFloor(chosen.table_id)?.floor ?? 2;
+		} else {
+			focusedDeliveryOrderId = null;
+			mapFloorId = 2;
+		}
+	}
+
+	function buildFloorHighlights(orders: AdminOrder[], floorId: number) {
+		const onFloor = orders.filter((o) => parseTableFloor(o.table_id)?.floor === floorId);
+		const byTable = new Map<number, AdminOrder[]>();
+		for (const o of onFloor) {
+			const p = parseTableFloor(o.table_id);
+			if (!p) continue;
+			const list = byTable.get(p.n) ?? [];
+			list.push(o);
+			byTable.set(p.n, list);
+		}
+		const highlightedTables = [...byTable.keys()];
+		const tableBadges: Record<number, string> = {};
+		for (const [tableNum, list] of byTable.entries()) {
+			tableBadges[tableNum] =
+				list.length > 1 ? `${list.length}×` : `#${queueLabel(list[0].queue_number)}`;
+		}
+		return { onFloor, highlightedTables, tableBadges };
 	}
 
 	async function runStatusAction(
@@ -267,18 +472,71 @@
 		extra: Record<string, unknown> = {},
 		successMsg = 'Status pesanan diperbarui.'
 	) {
+		const prevSnapshot = ordersRes.data;
+		const prepMinutes = adminCfgRes.data?.prep_minutes ?? 15;
+		const now = Date.now();
+		markLocalMutation(orderId);
+
+		// Instant client-side update (no full-list refetch delay)
+		ordersRes.mutate((prev) => ({
+			...prev,
+			items: prev.items.map((item) => {
+				if (item.id !== orderId) return item;
+				if (action === 'verify_payment') {
+					return { ...item, payment_status: 'paid', proof_reject_reason: null, updated_at: now };
+				}
+				if (action === 'reject_payment') {
+					return {
+						...item,
+						payment_status: 'rejected',
+						proof_reject_reason: String(extra.reject_reason ?? item.proof_reject_reason ?? ''),
+						updated_at: now
+					};
+				}
+				if (action === 'start_cooking') {
+					return {
+						...item,
+						status: 'cooking',
+						eta_at: now + prepMinutes * 60_000,
+						updated_at: now
+					};
+				}
+				if (action === 'mark_done') {
+					return { ...item, status: 'done', updated_at: now };
+				}
+				if (action === 'cancel') {
+					return {
+						...item,
+						status: 'cancelled',
+						cancel_reason: String(extra.cancel_reason ?? item.cancel_reason ?? ''),
+						updated_at: now
+					};
+				}
+				return item;
+			})
+		}));
+
+		if (selectedOrderId === orderId) {
+			selectedOrderId = null;
+			drawerMode = 'default';
+		}
+
 		busyKey = `${orderId}:${action}`;
 		try {
-			await apiFetch(`/api/admin/orders/${orderId}/status`, {
+			const updated = await apiFetch<Partial<AdminOrder>>(`/api/admin/orders/${orderId}/status`, {
 				method: 'PATCH',
 				auth: true,
 				body: JSON.stringify({ action, ...extra })
 			});
-			selectedOrderId = null;
-			drawerMode = 'default';
+			ordersRes.mutate((prev) => ({
+				...prev,
+				items: prev.items.map((item) => (item.id === orderId ? { ...item, ...updated } : item))
+			}));
 			toast.success(successMsg);
-			await Promise.all([invalidate('app:orders'), invalidate('app:owner-badges')]);
 		} catch (err) {
+			if (prevSnapshot) {
+				ordersRes.mutate(() => prevSnapshot);
+			}
 			toast.error(err instanceof ApiError ? err.message : 'Gagal memperbarui status.');
 		} finally {
 			busyKey = null;
@@ -286,16 +544,34 @@
 	}
 
 	async function extendEta(orderId: string, extraMinutes = 5) {
+		const prevSnapshot = ordersRes.data;
+		markLocalMutation(orderId);
+
+		ordersRes.mutate((prev) => ({
+			...prev,
+			items: prev.items.map((item) => {
+				if (item.id !== orderId) return item;
+				const baseEta = item.eta_at ?? item.created_at + 15 * 60_000;
+				return { ...item, eta_at: baseEta + extraMinutes * 60_000 };
+			})
+		}));
+
 		busyKey = `${orderId}:eta:${extraMinutes}`;
 		try {
-			await apiFetch(`/api/admin/orders/${orderId}/eta`, {
+			const updated = await apiFetch<Partial<AdminOrder>>(`/api/admin/orders/${orderId}/eta`, {
 				method: 'PATCH',
 				auth: true,
 				body: JSON.stringify({ extra_minutes: extraMinutes })
 			});
+			ordersRes.mutate((prev) => ({
+				...prev,
+				items: prev.items.map((item) => (item.id === orderId ? { ...item, ...updated } : item))
+			}));
 			toast.success(`ETA ditambah +${extraMinutes} menit.`);
-			await invalidate('app:orders');
 		} catch (err) {
+			if (prevSnapshot) {
+				ordersRes.mutate(() => prevSnapshot);
+			}
 			toast.error(err instanceof ApiError ? err.message : 'Gagal menambah ETA.');
 		} finally {
 			busyKey = null;
@@ -597,71 +873,242 @@
 		</div>
 	{:else if ordersRes.data}
 		{@const allItems = ordersRes.data.items}
-		{@const todayStr = new Date(nowMs).toDateString()}
-		{@const doneTodayCount = allItems.filter(
-			(o) => o.status === 'done' && new Date(o.created_at).toDateString() === todayStr
-		).length}
-		{@const waitingOrders = allItems
+		{@const todayItems = allItems.filter(
+			(o) => isSameWibDay(o.created_at, nowMs) && o.payment_status !== 'unpaid'
+		)}
+		{@const doneTodayCount = todayItems.filter((o) => o.status === 'done').length}
+		{@const waitingOrders = todayItems
 			.filter((o) => o.status === 'waiting')
 			.sort((a, b) => a.created_at - b.created_at)}
-		{@const cookingOrders = allItems
+		{@const cookingOrders = todayItems
 			.filter((o) => o.status === 'cooking')
 			.sort((a, b) => (a.eta_at ?? a.created_at) - (b.eta_at ?? b.created_at))}
-		{@const cancelledOrders = allItems
-			.filter((o) => o.status === 'cancelled' && new Date(o.created_at).toDateString() === todayStr)
+		{@const deliveryCookingOrders = cookingOrders.filter(
+			(o) => o.fulfillment === 'delivery' && Boolean(parseTableFloor(o.table_id))
+		)}
+		{@const cancelledOrders = todayItems
+			.filter((o) => o.status === 'cancelled')
 			.sort((a, b) => b.updated_at - a.updated_at)}
 		{@const byCol: Record<BoardColumn, AdminOrder[]> = {
 			waiting: waitingOrders,
 			cooking: cookingOrders,
 			cancelled: cancelledOrders
 		}}
-		{@const selectedOrder = allItems.find((o) => o.id === selectedOrderId) ?? null}
+		{@const selectedOrder = todayItems.find((o) => o.id === selectedOrderId) ?? null}
 		{@const activeColConfig = COLUMNS.find((c) => c.id === activeTab) ?? COLUMNS[0]}
 
-		<!-- TOOLBAR ATAS RINGKAS -->
-		<div class="flex shrink-0 flex-wrap items-center justify-end gap-2">
-			<span class="inline-flex min-h-10 items-center rounded-lg bg-done-soft px-3 text-sm font-bold whitespace-nowrap text-done tabular-nums">
-				{doneTodayCount} selesai hari ini
-			</span>
-
-			{#if pushSupported && !pushEnabled}
+		<!-- TOOLBAR ATAS RINGKAS (Mobile: 2 kolom rapi penuh setiap baris) -->
+		<div class="grid shrink-0 grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center sm:justify-end">
+			<!-- Dropdown Ringkasan Hari Ini -->
+			<div class="relative" bind:this={summaryWrapEl}>
 				<button
 					type="button"
-					disabled={pushBusy}
-					onclick={enableStaffPush}
-					class="inline-flex min-h-11 items-center gap-2 rounded-lg bg-primary px-3 text-sm font-bold text-on-primary transition-colors hover:bg-primary-strong disabled:opacity-60"
+					aria-expanded={summaryMenuOpen}
+					aria-haspopup="menu"
+					onclick={() => {
+						summaryMenuOpen = !summaryMenuOpen;
+						if (summaryMenuOpen) notifMenuOpen = false;
+					}}
+					class="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-border bg-card px-3 text-sm font-bold whitespace-nowrap text-foreground transition-colors hover:border-primary/40 sm:w-auto"
 				>
-					{#if pushBusy}
-						<Loader2 class="size-4 shrink-0 animate-spin" aria-hidden="true" />
-					{:else}
-						<Bell class="size-4 shrink-0" aria-hidden="true" />
-					{/if}
-					<span>Aktifkan Push</span>
+					<ClipboardList class="size-4 shrink-0 text-primary" aria-hidden="true" />
+					<span>Ringkasan</span>
 				</button>
-			{:else if pushEnabled}
-				<span class="inline-flex min-h-11 items-center gap-2 rounded-lg border border-done/35 bg-done-soft px-3 text-sm font-bold text-done">
-					<BellRing class="size-4 shrink-0" aria-hidden="true" />
-					<span class="hidden sm:inline">Push Aktif</span>
-				</span>
-			{/if}
 
+				{#if summaryMenuOpen}
+					<div
+						role="menu"
+						aria-label="Ringkasan pesanan hari ini"
+						class="absolute left-0 z-30 mt-2 w-64 rounded-2xl border border-border bg-card p-2 shadow-xl sm:right-0 sm:left-auto"
+					>
+						<p class="px-2.5 py-1 text-[11px] font-bold tracking-wide text-muted-foreground uppercase">
+							Ringkasan Hari Ini
+						</p>
+						<div class="mt-1 space-y-1">
+							<button
+								type="button"
+								role="menuitem"
+								onclick={() => {
+									summaryMenuOpen = false;
+								}}
+								class="flex w-full items-center justify-between gap-2 rounded-xl bg-done-soft/75 px-3 py-2 text-left text-sm font-bold text-done transition-colors hover:bg-done-soft"
+							>
+								<span>selesai hari ini</span>
+								<span class="font-display text-base font-bold tabular-nums">{doneTodayCount}</span>
+							</button>
+							<button
+								type="button"
+								role="menuitem"
+								onclick={() => {
+									activeTab = 'waiting';
+									summaryMenuOpen = false;
+								}}
+								class="flex w-full items-center justify-between gap-2 rounded-xl bg-waiting-soft/80 px-3 py-2 text-left text-sm font-bold text-waiting transition-colors hover:bg-waiting-soft"
+							>
+								<span>menunggu verifikasi</span>
+								<span class="font-display text-base font-bold tabular-nums">{waitingOrders.length}</span>
+							</button>
+							<button
+								type="button"
+								role="menuitem"
+								onclick={() => {
+									activeTab = 'cooking';
+									summaryMenuOpen = false;
+								}}
+								class="flex w-full items-center justify-between gap-2 rounded-xl bg-cooking-soft/80 px-3 py-2 text-left text-sm font-bold text-cooking transition-colors hover:bg-cooking-soft"
+							>
+								<span>sedang dikerjakan</span>
+								<span class="font-display text-base font-bold tabular-nums">{cookingOrders.length}</span>
+							</button>
+						</div>
+					</div>
+				{/if}
+			</div>
+
+			<!-- Dropdown Pengaturan Push & Suara Notifikasi -->
+			<div class="relative" bind:this={notifWrapEl}>
+				<button
+					type="button"
+					aria-expanded={notifMenuOpen}
+					aria-haspopup="menu"
+					onclick={() => {
+						notifMenuOpen = !notifMenuOpen;
+						if (notifMenuOpen) summaryMenuOpen = false;
+					}}
+					class="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-border bg-card px-3 text-sm font-bold whitespace-nowrap text-foreground transition-colors hover:border-primary/40 sm:w-auto"
+				>
+					{#if soundActive}
+						<BellRing class="size-4 shrink-0 text-done" aria-hidden="true" />
+					{:else}
+						<VolumeX class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+					{/if}
+					<span>Notifikasi</span>
+				</button>
+
+				{#if notifMenuOpen}
+					<div
+						role="menu"
+						aria-label="Pengaturan notifikasi kasir"
+						class="absolute right-0 z-30 mt-2 w-64 space-y-1.5 rounded-2xl border border-border bg-card p-2 shadow-xl"
+					>
+						<p class="px-2.5 py-1 text-[11px] font-bold tracking-wide text-muted-foreground uppercase">
+							Pengaturan Notifikasi
+						</p>
+
+						{#if pushSupported && !pushEnabled}
+							<button
+								type="button"
+								role="menuitem"
+								disabled={pushBusy}
+								onclick={async () => {
+									await enableStaffPush();
+									notifMenuOpen = false;
+								}}
+								class="flex min-h-11 w-full items-center gap-2.5 rounded-xl bg-primary px-3 text-left text-sm font-bold text-on-primary transition-colors hover:bg-primary-strong disabled:opacity-60"
+							>
+								{#if pushBusy}
+									<Loader2 class="size-4 shrink-0 animate-spin" aria-hidden="true" />
+								{:else}
+									<Bell class="size-4 shrink-0" aria-hidden="true" />
+								{/if}
+								<span>Aktifkan Push</span>
+							</button>
+						{:else if pushEnabled}
+							<div
+								role="menuitem"
+								class="flex min-h-11 items-center gap-2.5 rounded-xl border border-done/35 bg-done-soft px-3 text-sm font-bold text-done"
+							>
+								<BellRing class="size-4 shrink-0" aria-hidden="true" />
+								<span>Push Aktif</span>
+							</div>
+						{:else}
+							<div
+								role="menuitem"
+								class="flex min-h-11 items-center gap-2.5 rounded-xl border border-border bg-muted/60 px-3 text-xs font-semibold text-muted-foreground"
+							>
+								<Bell class="size-4 shrink-0" aria-hidden="true" />
+								<span>Web Push tidak didukung browser ini</span>
+							</div>
+						{/if}
+
+						<button
+							type="button"
+							role="menuitemcheckbox"
+							aria-checked={soundActive}
+							onclick={toggleSound}
+							class="flex min-h-11 w-full items-center gap-2.5 rounded-xl border px-3 text-left text-sm font-bold transition-colors {soundActive
+								? 'border-done/35 bg-done-soft text-done hover:bg-done/15'
+								: 'border-border bg-background text-muted-foreground hover:border-primary/40 hover:text-foreground'}"
+						>
+							{#if soundActive}
+								<Volume2 class="size-4 shrink-0" aria-hidden="true" />
+								<span>Suara Notifikasi Aktif</span>
+							{:else}
+								<VolumeX class="size-4 shrink-0" aria-hidden="true" />
+								<span>Suara Notifikasi Mati</span>
+							{/if}
+						</button>
+					</div>
+				{/if}
+			</div>
+
+			<!-- Tombol Mode Sibuk -->
 			<button
 				type="button"
-				aria-pressed={soundActive}
-				onclick={toggleSound}
-				class="inline-flex min-h-11 items-center gap-2 rounded-lg border px-3 text-sm font-bold whitespace-nowrap transition-colors {soundActive
-					? 'border-done/35 bg-done-soft text-done hover:bg-done/15'
-					: 'border-border bg-card text-muted-foreground hover:border-primary/40 hover:text-foreground'}"
+				disabled={busyModeSaving}
+				aria-pressed={isBusyMode}
+				onclick={toggleBusyMode}
+				class="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border px-3.5 text-sm font-bold whitespace-nowrap transition-colors disabled:opacity-60 sm:w-auto {isBusyMode
+					? 'border-waiting bg-waiting text-white shadow-[0_2px_0_0_#92400e]'
+					: 'border-border bg-card text-foreground hover:border-waiting/50 hover:bg-waiting-soft/40'}"
 			>
-				{#if soundActive}
-					<Volume2 class="size-4 shrink-0" aria-hidden="true" />
+				{#if busyModeSaving}
+					<Loader2 class="size-4 shrink-0 animate-spin" aria-hidden="true" />
 				{:else}
-					<VolumeX class="size-4 shrink-0" aria-hidden="true" />
+					<Flame class="size-4 shrink-0 {isBusyMode ? 'text-white' : 'text-waiting'}" aria-hidden="true" />
 				{/if}
-				<span class="sm:hidden">Suara</span>
-				<span class="hidden sm:inline">
-					Suara Notifikasi {soundActive ? 'Aktif' : 'Mati'}
-				</span>
+				<span>Mode Sibuk</span>
+				{#if isBusyMode}
+					<span class="rounded-md bg-white/20 px-1.5 py-0.5 text-[11px] font-extrabold uppercase">
+						Aktif
+					</span>
+				{/if}
+			</button>
+
+			<!-- Tombol Mode Fokus (Sembunyikan Header & Bottom Bar) -->
+			<button
+				type="button"
+				aria-pressed={$ownerFocusMode}
+				onclick={() => ownerFocusMode.update((v) => !v)}
+				class="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border px-3.5 text-sm font-bold whitespace-nowrap transition-colors sm:w-auto {$ownerFocusMode
+					? 'border-foreground bg-foreground text-white'
+					: 'border-border bg-card text-foreground hover:border-primary/40'}"
+			>
+				{#if $ownerFocusMode}
+					<Minimize2 class="size-4 shrink-0" aria-hidden="true" />
+					<span>Keluar Fokus</span>
+				{:else}
+					<Maximize2 class="size-4 shrink-0 text-primary" aria-hidden="true" />
+					<span>Mode Fokus</span>
+				{/if}
+			</button>
+
+			<!-- Tombol Peta Pengantaran (Full width di mobile baris terakhir, inline di desktop) -->
+			<button
+				type="button"
+				onclick={() => openDeliveryMap(deliveryCookingOrders)}
+				class="col-span-2 inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border px-3.5 text-sm font-bold whitespace-nowrap transition-colors sm:col-span-1 sm:w-auto {deliveryCookingOrders.length >
+				0
+					? 'border-primary/45 bg-primary/10 text-primary hover:border-primary hover:bg-primary/15'
+					: 'border-border bg-card text-foreground hover:border-primary/40'}"
+			>
+				<MapPin class="size-4 shrink-0 text-primary" aria-hidden="true" />
+				<span>Peta Pengantaran</span>
+				{#if deliveryCookingOrders.length > 0}
+					<span class="rounded-md bg-primary px-1.5 py-0.5 text-xs font-extrabold text-on-primary tabular-nums">
+						{deliveryCookingOrders.length}
+					</span>
+				{/if}
 			</button>
 		</div>
 
@@ -745,7 +1192,10 @@
 			{@const o = selectedOrder}
 			{@const cancelled = o.status === 'cancelled'}
 			{@const waitingBadge = getWaitingPaymentBadge(o)}
+			{@const proofFirst =
+				o.pay_method === 'qris' && o.status === 'waiting' && o.payment_status !== 'paid'}
 			<div
+				transition:fade={{ duration: 170 }}
 				class="fixed inset-0 z-50 flex flex-col justify-end bg-foreground/60 md:flex-row md:justify-end"
 				role="dialog"
 				aria-modal="true"
@@ -757,10 +1207,13 @@
 				onclick={() => (selectedOrderId = null)}
 			>
 				<div
-					class="flex max-h-[92dvh] w-full animate-[sheet-up_180ms_ease-out] flex-col overflow-hidden rounded-t-3xl border-t-2 border-border bg-card md:h-full md:max-h-none md:max-w-lg md:animate-none md:rounded-none md:border-t-0 md:border-l-2"
+					transition:sheetSlide={{ variant: 'responsive-right' }}
+					use:swipeSheet={{ onClose: () => (selectedOrderId = null), variant: 'responsive-right' }}
+					class="flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-3xl border-t-2 border-border bg-card md:h-full md:max-h-none md:max-w-lg md:rounded-none md:border-t-0 md:border-l-2"
 					role="presentation"
 					onclick={(e) => e.stopPropagation()}
 				>
+					<DrawerHandle />
 					<!-- Header Drawer -->
 					<div class="flex shrink-0 items-start justify-between gap-3 border-b border-border/80 px-5 py-4">
 						<div class="min-w-0">
@@ -789,53 +1242,55 @@
 
 					<!-- Isi Scrollable -->
 					<div class="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-5">
-						<div class="rounded-2xl border border-border bg-background/75 p-4">
-							<div class="flex items-baseline justify-between gap-2">
-								<span class="text-xs font-bold text-muted-foreground uppercase">Total Tagihan</span>
-								<span class="font-display text-2xl font-bold text-foreground tabular-nums">
-									{rupiah(o.total_cents)}
-								</span>
-							</div>
-
-							<dl class="mt-3 grid grid-cols-2 gap-3 border-t border-border/70 pt-3 text-xs">
-								<div>
-									<dt class="font-semibold text-muted-foreground">Tipe Pengambilan</dt>
-									<dd class="mt-0.5 font-bold text-foreground">
-										{FULFILLMENT_LABEL[o.fulfillment]}
-									</dd>
-								</div>
-								<div>
-									<dt class="font-semibold text-muted-foreground">Status Pembayaran</dt>
-									<dd class="mt-0.5">
-										<span
-											class="inline-block rounded-full px-3 py-0.5 font-extrabold {o.status === 'waiting' && !cancelled
-												? waitingBadge.tone
-												: 'bg-done-soft text-done'}"
-										>
-											{o.status === 'waiting' && !cancelled
-												? waitingBadge.label
-												: `${o.pay_method === 'cash' ? 'Tunai' : 'QRIS'} · Lunas`}
-										</span>
-									</dd>
-								</div>
-							</dl>
-
-							{#if o.fulfillment === 'delivery' && o.table_id}
-								<button
-									type="button"
-									onclick={() => openMapModal(o)}
-									class="mt-3 flex min-h-11 w-full items-center justify-between gap-2 rounded-xl border-2 border-primary/40 bg-card px-4 text-left text-xs font-bold text-primary transition-colors hover:border-primary hover:bg-primary/5"
-								>
-									<span class="flex items-center gap-2">
-										<MapPin class="size-4 shrink-0" aria-hidden="true" />
-										Lokasi Pengantaran: {tableLabel(o.table_id)}
+						{#snippet payerSummaryBox()}
+							<div class="rounded-2xl border border-border bg-background/75 p-4">
+								<div class="flex items-baseline justify-between gap-2">
+									<span class="text-xs font-bold text-muted-foreground uppercase">Total Tagihan</span>
+									<span class="font-display text-2xl font-bold text-foreground tabular-nums">
+										{rupiah(o.total_cents)}
 									</span>
-									<span class="underline">Buka Denah</span>
-								</button>
-							{/if}
-						</div>
+								</div>
 
-						{#if o.pay_method === 'qris'}
+								<dl class="mt-3 grid grid-cols-2 gap-3 border-t border-border/70 pt-3 text-xs">
+									<div>
+										<dt class="font-semibold text-muted-foreground">Tipe Pengambilan</dt>
+										<dd class="mt-0.5 font-bold text-foreground">
+											{FULFILLMENT_LABEL[o.fulfillment]}
+										</dd>
+									</div>
+									<div>
+										<dt class="font-semibold text-muted-foreground">Status Pembayaran</dt>
+										<dd class="mt-0.5">
+											<span
+												class="inline-block rounded-full px-3 py-0.5 font-extrabold {o.status === 'waiting' && !cancelled
+													? waitingBadge.tone
+													: 'bg-done-soft text-done'}"
+											>
+												{o.status === 'waiting' && !cancelled
+													? waitingBadge.label
+													: `${o.pay_method === 'cash' ? 'Tunai' : 'QRIS'} · Lunas`}
+											</span>
+										</dd>
+									</div>
+								</dl>
+
+								{#if o.fulfillment === 'delivery' && o.table_id}
+									<button
+										type="button"
+										onclick={() => openMapModal(o)}
+										class="mt-3 flex min-h-11 w-full items-center justify-between gap-2 rounded-xl border-2 border-primary/40 bg-card px-4 text-left text-xs font-bold text-primary transition-colors hover:border-primary hover:bg-primary/5"
+									>
+										<span class="flex items-center gap-2">
+											<MapPin class="size-4 shrink-0" aria-hidden="true" />
+											Lokasi Pengantaran: {tableLabel(o.table_id)}
+										</span>
+										<span class="underline">Buka Denah</span>
+									</button>
+								{/if}
+							</div>
+						{/snippet}
+
+						{#snippet qrisProofBox()}
 							<section aria-label="Bukti pembayaran QRIS">
 								<div class="mb-2 flex items-center justify-between gap-2">
 									<h3 class="text-sm font-bold text-foreground">Bukti Pembayaran QRIS</h3>
@@ -902,6 +1357,16 @@
 									</div>
 								{/if}
 							</section>
+						{/snippet}
+
+						{#if proofFirst}
+							{@render qrisProofBox()}
+							{@render payerSummaryBox()}
+						{:else}
+							{@render payerSummaryBox()}
+							{#if o.pay_method === 'qris'}
+								{@render qrisProofBox()}
+							{/if}
 						{/if}
 
 						<section aria-label="Daftar menu dipesan">
@@ -1196,100 +1661,386 @@
 			{/if}
 		{/if}
 
-		<!-- MODAL DENAH PENGANTARAN MEJA -->
-		{#if mapOrder}
-			{@const parsed = parseTableFloor(mapOrder.table_id)}
-			{@const targetFloor = parsed?.floor ?? 2}
+		<!-- MODAL DENAH PENGANTARAN MEJA (Mobile: Bottom Drawer, Desktop: Dialog) -->
+		{#if mapOrder || deliveryMapOpen}
+			{@const isOverview = deliveryMapOpen && !mapOrder}
+			{@const singleParsed = mapOrder ? parseTableFloor(mapOrder.table_id) : null}
+			{@const singleTargetFloor = singleParsed?.floor ?? 2}
 			<div
-				class="fixed inset-0 z-[60] grid place-items-center bg-foreground/65 p-3 sm:p-5"
+				transition:fade={{ duration: 170 }}
+				class="fixed inset-0 z-[60] flex flex-col justify-end bg-foreground/65 md:items-center md:justify-center md:p-5"
 				role="dialog"
 				aria-modal="true"
 				aria-labelledby="delivery-map-title"
 				tabindex="-1"
-				onkeydown={(e) => e.key === 'Escape' && (mapOrder = null)}
-				onclick={() => (mapOrder = null)}
+				onkeydown={(e) => {
+					if (e.key === 'Escape') {
+						mapOrder = null;
+						deliveryMapOpen = false;
+						deliveryCustomerMenuOpen = false;
+					}
+				}}
+				onclick={() => {
+					mapOrder = null;
+					deliveryMapOpen = false;
+					deliveryCustomerMenuOpen = false;
+				}}
 			>
 				<div
-					class="flex max-h-[92dvh] w-full max-w-4xl flex-col overflow-hidden rounded-3xl border-2 border-border bg-card shadow-[0_6px_0_0_var(--color-border)] md:flex-row"
+					transition:sheetSlide={{ variant: 'responsive-center' }}
+					use:swipeSheet={{
+						variant: 'responsive-center',
+						onClose: () => {
+							mapOrder = null;
+							deliveryMapOpen = false;
+							deliveryCustomerMenuOpen = false;
+						}
+					}}
+					class="flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-3xl border-t-2 border-border bg-card shadow-[0_6px_0_0_var(--color-border)] md:max-w-4xl md:flex-row md:rounded-3xl md:border-2"
 					role="presentation"
 					onclick={(e) => e.stopPropagation()}
 				>
+					<DrawerHandle />
+
 					{#await data.floorPlan then floors}
 						{@const floorObj = floors.find((f) => f.id === mapFloorId) ?? floors[1] ?? floors[0]}
-						{#if floorObj}
-							<div class="relative h-72 min-w-0 flex-1 bg-background p-2 sm:h-96 md:h-[520px]">
-								<FloorPlanSvg
-									floor={floorObj}
-									selected={parsed && parsed.floor === floorObj.id ? parsed.n : null}
-								/>
-							</div>
-						{/if}
-
-						<aside class="flex shrink-0 flex-col gap-4 border-t border-border bg-card p-5 md:w-72 md:border-t-0 md:border-l">
-							<div class="flex items-start justify-between gap-2">
-								<div>
-									<p class="text-xs font-bold text-primary uppercase">Lokasi Pengantaran</p>
-									<h2 id="delivery-map-title" class="mt-0.5 text-xl font-bold">
-										#{queueLabel(mapOrder.queue_number)} · {mapOrder.customer_name}
-									</h2>
+						{#if isOverview}
+							{@const floorHighlights = floorObj
+								? buildFloorHighlights(deliveryCookingOrders, floorObj.id)
+								: { onFloor: [], highlightedTables: [], tableBadges: {} }}
+							{@const focusedOrd =
+								deliveryCookingOrders.find((o) => o.id === focusedDeliveryOrderId) ??
+								floorHighlights.onFloor[0] ??
+								deliveryCookingOrders[0] ??
+								null}
+							{@const focusedParsed = focusedOrd ? parseTableFloor(focusedOrd.table_id) : null}
+							{#if floorObj}
+								<div class="relative h-[44dvh] min-h-64 min-w-0 flex-1 bg-background p-2 sm:h-96 md:h-[540px]">
+									<PinchZoomMap
+										floor={floorObj}
+										selected={focusedParsed && focusedParsed.floor === floorObj.id
+											? focusedParsed.n
+											: null}
+										highlightedTables={floorHighlights.highlightedTables}
+										tableBadges={floorHighlights.tableBadges}
+										onSelect={(tableNum) => {
+											const matched = floorHighlights.onFloor.find(
+												(ord) => parseTableFloor(ord.table_id)?.n === tableNum
+											);
+											if (matched) focusedDeliveryOrderId = matched.id;
+										}}
+									/>
 								</div>
+							{/if}
+
+							<aside class="flex min-h-0 shrink-0 flex-col gap-3 border-t border-border bg-card p-4 pb-[max(1rem,env(safe-area-inset-bottom))] md:w-80 md:border-t-0 md:border-l md:p-5">
+								<div class="flex items-start justify-between gap-2">
+									<div>
+										<h2 id="delivery-map-title" class="text-lg font-bold md:text-xl">
+											Peta Pengantaran
+										</h2>
+									</div>
+									<button
+										type="button"
+										onclick={() => {
+											deliveryMapOpen = false;
+											deliveryCustomerMenuOpen = false;
+										}}
+										class="grid size-10 shrink-0 place-items-center rounded-xl border border-border bg-background hover:bg-primary/10 md:size-11"
+										aria-label="Tutup peta pengantaran"
+									>
+										<X class="size-5" aria-hidden="true" />
+									</button>
+								</div>
+
+								<div>
+									<p class="mb-1.5 text-xs font-bold text-muted-foreground">Tampilan Lantai</p>
+									<div class="grid grid-cols-2 gap-1 rounded-2xl bg-background p-1" role="tablist">
+										{#each floors as f (f.id)}
+											{@const floorCount = deliveryCookingOrders.filter(
+												(ord) => parseTableFloor(ord.table_id)?.floor === f.id
+											).length}
+											<button
+												type="button"
+												role="tab"
+												aria-selected={mapFloorId === f.id}
+												onclick={() => (mapFloorId = f.id)}
+												class="min-h-10 rounded-xl px-2 font-display text-xs font-semibold tabular-nums transition-colors md:min-h-11 {mapFloorId ===
+												f.id
+													? 'bg-foreground text-white'
+													: 'text-foreground hover:bg-primary/10'}"
+											>
+												{f.label} ({floorCount})
+											</button>
+										{/each}
+									</div>
+								</div>
+
+								<!-- Mobile: Dropdown Daftar Pelanggan agar area map pinch lebih lega -->
+								<div class="relative md:hidden">
+									<p class="mb-1.5 text-xs font-bold text-muted-foreground">
+										Pelanggan Dikerjakan ({deliveryCookingOrders.length})
+									</p>
+									{#if deliveryCookingOrders.length === 0}
+										<div class="rounded-2xl border border-dashed border-border bg-background/60 px-4 py-3 text-center text-xs font-semibold text-muted-foreground">
+											Belum ada pesanan antar meja yang sedang dikerjakan.
+										</div>
+									{:else if focusedOrd}
+										<button
+											type="button"
+											aria-expanded={deliveryCustomerMenuOpen}
+											aria-haspopup="listbox"
+											onclick={() => (deliveryCustomerMenuOpen = !deliveryCustomerMenuOpen)}
+											class="flex min-h-11 w-full items-center justify-between gap-2 rounded-xl border border-border bg-background px-3 text-left text-sm font-bold text-foreground"
+										>
+											<span class="min-w-0 truncate">
+												#{queueLabel(focusedOrd.queue_number)} · {focusedOrd.customer_name} ({focusedParsed
+													? `Lt.${focusedParsed.floor} Meja ${focusedParsed.n}`
+													: tableLabel(focusedOrd.table_id)})
+											</span>
+											<ChevronDown
+												class="size-4 shrink-0 text-muted-foreground transition-transform {deliveryCustomerMenuOpen
+													? 'rotate-180'
+													: ''}"
+												aria-hidden="true"
+											/>
+										</button>
+
+										{#if deliveryCustomerMenuOpen}
+											<ul
+												role="listbox"
+												aria-label="Pilih pelanggan pengantaran"
+												class="absolute right-0 bottom-full left-0 z-20 mb-1.5 max-h-52 space-y-1 overflow-y-auto rounded-2xl border border-border bg-card p-1.5 shadow-xl"
+											>
+												{#each deliveryCookingOrders as ord (ord.id)}
+													{@const ordParsed = parseTableFloor(ord.table_id)}
+													{@const isFocused = focusedOrd.id === ord.id}
+													<li>
+														<button
+															type="button"
+															role="option"
+															aria-selected={isFocused}
+															onclick={() => {
+																focusedDeliveryOrderId = ord.id;
+																if (ordParsed) mapFloorId = ordParsed.floor;
+																deliveryCustomerMenuOpen = false;
+															}}
+															class="flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs font-bold transition-colors {isFocused
+																? 'bg-primary text-on-primary'
+																: 'text-foreground hover:bg-muted'}"
+														>
+															<span class="truncate">
+																#{queueLabel(ord.queue_number)} · {ord.customer_name}
+															</span>
+															<span class="shrink-0 tabular-nums opacity-90">
+																{ordParsed
+																	? `Lt.${ordParsed.floor} M.${ordParsed.n}`
+																	: tableLabel(ord.table_id)}
+															</span>
+														</button>
+													</li>
+												{/each}
+											</ul>
+										{/if}
+
+										<div class="mt-2 flex items-center justify-between gap-2 rounded-xl border border-primary/25 bg-primary/5 px-3 py-2">
+											<span class="min-w-0 truncate text-xs font-semibold text-muted-foreground">
+												{focusedOrd.lines.map((l) => `${l.qty}× ${l.name}`).join(', ')}
+											</span>
+											<button
+												type="button"
+												onclick={() => {
+													deliveryMapOpen = false;
+													deliveryCustomerMenuOpen = false;
+													openDrawer(focusedOrd);
+												}}
+												class="shrink-0 text-xs font-bold text-primary underline"
+											>
+												Buka Rincian
+											</button>
+										</div>
+									{/if}
+								</div>
+
+								<!-- Desktop: List Lengkap Pelanggan -->
+								<div class="hidden min-h-0 flex-1 flex-col gap-2 md:flex">
+									<p class="text-xs font-bold text-muted-foreground">
+										Daftar Pelanggan ({deliveryCookingOrders.length})
+									</p>
+									{#if deliveryCookingOrders.length === 0}
+										<div class="rounded-2xl border border-dashed border-border bg-background/60 px-4 py-6 text-center text-xs font-semibold text-muted-foreground">
+											Belum ada pesanan antar meja yang sedang dikerjakan.
+										</div>
+									{:else}
+										<ul class="flex-1 space-y-2 overflow-y-auto pr-1">
+											{#each deliveryCookingOrders as ord (ord.id)}
+												{@const ordParsed = parseTableFloor(ord.table_id)}
+												{@const ordEta = cookEta(ord)}
+												{@const isFocused = focusedOrd?.id === ord.id}
+												<li>
+													<button
+														type="button"
+														onclick={() => {
+															focusedDeliveryOrderId = ord.id;
+															if (ordParsed) mapFloorId = ordParsed.floor;
+														}}
+														class="w-full rounded-xl border p-3 text-left transition-colors {isFocused
+															? 'border-primary bg-primary/10 ring-1 ring-primary'
+															: 'border-border bg-background/70 hover:border-primary/40'}"
+													>
+														<div class="flex items-center justify-between gap-2">
+															<span class="font-display text-sm font-bold text-foreground">
+																#{queueLabel(ord.queue_number)} · {ord.customer_name}
+															</span>
+															<span class="shrink-0 rounded-md bg-waiting-soft px-2 py-0.5 text-[11px] font-extrabold text-waiting tabular-nums">
+																{ordParsed
+																	? `Lt.${ordParsed.floor} Meja ${ordParsed.n}`
+																	: tableLabel(ord.table_id)}
+															</span>
+														</div>
+														<p class="mt-1 line-clamp-1 text-xs font-semibold text-muted-foreground">
+															{ord.lines.map((l) => `${l.qty}× ${l.name}`).join(', ')}
+														</p>
+														<div class="mt-2 flex items-center justify-between gap-2">
+															<span
+																class="text-[11px] font-bold tabular-nums {ordEta.level === 'late'
+																	? 'text-primary-strong'
+																	: ordEta.level === 'warn'
+																		? 'text-waiting'
+																		: 'text-done'}"
+															>
+																{ordEta.label}
+															</span>
+															<span
+																role="button"
+																tabindex="0"
+																onclick={(e) => {
+																	e.stopPropagation();
+																	deliveryMapOpen = false;
+																	openDrawer(ord);
+																}}
+																onkeydown={(e) => {
+																	if (e.key === 'Enter' || e.key === ' ') {
+																		e.preventDefault();
+																		e.stopPropagation();
+																		deliveryMapOpen = false;
+																		openDrawer(ord);
+																	}
+																}}
+																class="text-xs font-bold text-primary underline hover:text-primary-strong"
+															>
+																Buka Rincian
+															</span>
+														</div>
+													</button>
+												</li>
+											{/each}
+										</ul>
+									{/if}
+								</div>
+
+								<ul class="hidden space-y-1.5 rounded-2xl border border-border/80 bg-background/60 p-3 text-xs font-semibold text-foreground md:block">
+									<li class="flex items-center gap-2">
+										<span class="size-3 shrink-0 rounded-sm bg-primary" aria-hidden="true"></span>
+										<span>Meja dipilih &amp; Stan Dadar Mercon (Lantai 2)</span>
+									</li>
+									<li class="flex items-center gap-2">
+										<span class="size-3 shrink-0 rounded-sm border border-waiting bg-waiting-soft" aria-hidden="true"></span>
+										<span>Meja lain menunggu pengantaran</span>
+									</li>
+								</ul>
+
+								<button
+									type="button"
+									onclick={() => {
+										deliveryMapOpen = false;
+										deliveryCustomerMenuOpen = false;
+									}}
+									class="inline-flex min-h-11 w-full items-center justify-center rounded-xl border-2 border-foreground/10 bg-card px-5 font-display text-base font-semibold text-foreground hover:border-primary/40 hover:bg-background"
+								>
+									Tutup Peta
+								</button>
+							</aside>
+						{:else if mapOrder}
+							{#if floorObj}
+								<div class="relative h-[44dvh] min-h-64 min-w-0 flex-1 bg-background p-2 sm:h-96 md:h-[520px]">
+									<PinchZoomMap
+										floor={floorObj}
+										selected={singleParsed && singleParsed.floor === floorObj.id
+											? singleParsed.n
+											: null}
+									/>
+								</div>
+							{/if}
+
+							<aside class="flex shrink-0 flex-col gap-3 border-t border-border bg-card p-4 pb-[max(1rem,env(safe-area-inset-bottom))] md:w-72 md:gap-4 md:border-t-0 md:border-l md:p-5">
+								<div class="flex items-start justify-between gap-2">
+									<div>
+										<p class="text-xs font-bold text-primary uppercase">Lokasi Pengantaran</p>
+										<h2 id="delivery-map-title" class="mt-0.5 text-xl font-bold">
+											#{queueLabel(mapOrder.queue_number)} · {mapOrder.customer_name}
+										</h2>
+									</div>
+									<button
+										type="button"
+										onclick={() => (mapOrder = null)}
+										class="grid size-11 shrink-0 place-items-center rounded-xl border border-border bg-background hover:bg-primary/10"
+										aria-label="Tutup denah pengantaran"
+									>
+										<X class="size-5" aria-hidden="true" />
+									</button>
+								</div>
+
+								<div class="rounded-2xl bg-primary p-4 text-on-primary">
+									<p class="text-xs font-bold text-on-primary/80">Meja Tujuan Pelanggan</p>
+									<p class="mt-0.5 font-display text-2xl font-bold tabular-nums">
+										{singleParsed
+											? `Lantai ${singleParsed.floor} · Meja ${singleParsed.n}`
+											: tableLabel(mapOrder.table_id)}
+									</p>
+								</div>
+
+								<div>
+									<p class="mb-2 text-xs font-bold text-muted-foreground">Tampilan Lantai</p>
+									<div class="grid grid-cols-2 gap-1 rounded-2xl bg-background p-1" role="tablist">
+										{#each floors as f (f.id)}
+											<button
+												type="button"
+												role="tab"
+												aria-selected={mapFloorId === f.id}
+												onclick={() => (mapFloorId = f.id)}
+												class="min-h-11 rounded-xl px-2 font-display text-xs font-semibold transition-colors {mapFloorId ===
+												f.id
+													? 'bg-foreground text-white'
+													: 'text-foreground hover:bg-primary/10'}"
+											>
+												{f.label}{singleParsed?.floor === f.id ? ' (Tujuan)' : ''}
+											</button>
+										{/each}
+									</div>
+								</div>
+
+								<ul class="space-y-2 rounded-2xl border border-border/80 bg-background/60 p-3 text-xs font-semibold text-foreground">
+									<li class="flex items-center gap-2">
+										<span class="size-3.5 shrink-0 rounded-sm bg-primary" aria-hidden="true"></span>
+										<span>Meja pelanggan &amp; Stan Dadar Mercon (Lantai 2)</span>
+									</li>
+									<li class="text-muted-foreground">
+										{singleTargetFloor === 2
+											? 'Pelanggan berada di lantai yang sama dengan Stan Dadar Mercon (Lantai 2 kanan bawah).'
+											: 'Ambil pesanan di Stan Dadar Mercon (Lantai 2), lalu turun melalui tangga menuju Lantai 1.'}
+									</li>
+								</ul>
+
 								<button
 									type="button"
 									onclick={() => (mapOrder = null)}
-									class="grid size-11 shrink-0 place-items-center rounded-xl border border-border bg-background hover:bg-primary/10"
-									aria-label="Tutup denah pengantaran"
+									class="mt-auto inline-flex min-h-11 w-full items-center justify-center rounded-xl border-2 border-foreground/10 bg-card px-5 font-display text-base font-semibold text-foreground hover:border-primary/40 hover:bg-background"
 								>
-									<X class="size-5" aria-hidden="true" />
+									Tutup Denah
 								</button>
-							</div>
-
-							<div class="rounded-2xl bg-primary p-4 text-on-primary">
-								<p class="text-xs font-bold text-on-primary/80">Meja Tujuan Pelanggan</p>
-								<p class="mt-0.5 font-display text-2xl font-bold tabular-nums">
-									{parsed ? `Lantai ${parsed.floor} · Meja ${parsed.n}` : tableLabel(mapOrder.table_id)}
-								</p>
-							</div>
-
-							<div>
-								<p class="mb-2 text-xs font-bold text-muted-foreground">Tampilan Lantai</p>
-								<div class="grid grid-cols-2 gap-1 rounded-2xl bg-background p-1" role="tablist">
-									{#each floors as f (f.id)}
-										<button
-											type="button"
-											role="tab"
-											aria-selected={mapFloorId === f.id}
-											onclick={() => (mapFloorId = f.id)}
-											class="min-h-11 rounded-xl px-2 font-display text-xs font-semibold transition-colors {mapFloorId ===
-											f.id
-												? 'bg-foreground text-white'
-												: 'text-foreground hover:bg-primary/10'}"
-										>
-											{f.label}{parsed?.floor === f.id ? ' (Tujuan)' : ''}
-										</button>
-									{/each}
-								</div>
-							</div>
-
-							<ul class="space-y-2 rounded-2xl border border-border/80 bg-background/60 p-3 text-xs font-semibold text-foreground">
-								<li class="flex items-center gap-2">
-									<span class="size-3.5 shrink-0 rounded-sm bg-primary" aria-hidden="true"></span>
-									<span>Meja pelanggan &amp; Stan Dadar Mercon (Lantai 2)</span>
-								</li>
-								<li class="text-muted-foreground">
-									{targetFloor === 2
-										? 'Pelanggan berada di lantai yang sama dengan Stan Dadar Mercon (Lantai 2 kanan bawah).'
-										: 'Ambil pesanan di Stan Dadar Mercon (Lantai 2), lalu turun melalui tangga menuju Lantai 1.'}
-								</li>
-							</ul>
-
-							<button
-								type="button"
-								onclick={() => (mapOrder = null)}
-								class="mt-auto inline-flex min-h-11 w-full items-center justify-center rounded-xl border-2 border-foreground/10 bg-card px-5 font-display text-base font-semibold text-foreground hover:border-primary/40 hover:bg-background"
-							>
-								Tutup Denah
-							</button>
-						</aside>
+							</aside>
+						{/if}
 					{/await}
 				</div>
 			</div>
