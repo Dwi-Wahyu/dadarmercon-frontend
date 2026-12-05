@@ -59,6 +59,10 @@
 	}) {
 		if (toastedOrderIds.has(opts.orderId)) return;
 		toastedOrderIds.add(opts.orderId);
+
+		// Mode Fokus menampilkan daftar pesanan secara realtime, tidak perlu memunculkan toast masuk
+		if (isFocusMode) return;
+
 		const qNum = opts.queueNumber ?? 0;
 		const qText = qNum > 0 ? `#${queueLabel(qNum)}` : '';
 		const cust = opts.customerName?.trim() || 'Pelanggan';
@@ -67,6 +71,7 @@
 
 		toast({
 			tone: opts.kind === 'claimed' ? 'warning' : 'success',
+			tag: `incoming-order:${opts.orderId}`,
 			title:
 				opts.kind === 'claimed'
 					? `Bukti Bayar Masuk ${qText}`.trim()
@@ -123,6 +128,15 @@
 					totalCents: typeof payload.total_cents === 'number' ? payload.total_cents : 0,
 					kind: isClaimedOrder ? 'claimed' : 'paid'
 				});
+			}
+
+			if (
+				orderId &&
+				['payment.verified', 'payment.rejected', 'order.status_changed', 'order.cancelled'].includes(
+					msg.event
+				)
+			) {
+				toast.dismissByTag(`incoming-order:${orderId}`);
 			}
 
 			const shouldInvalidateBadges =
@@ -192,10 +206,25 @@
 			badgesSeeded = true;
 			return;
 		}
+		const activeClaimedIds = new Set(
+			list.filter((o) => o.payment_status === 'claimed').map((o) => o.id)
+		);
+		for (const activeToast of toast.items) {
+			if (!activeToast.tag?.startsWith('incoming-order:')) continue;
+			const tid = activeToast.tag.slice('incoming-order:'.length);
+			const match = list.find((o) => o.id === tid);
+			const stillValid =
+				activeClaimedIds.has(tid) ||
+				Boolean(match && match.payment_status === 'paid' && match.source === 'pos');
+			if (!stillValid) {
+				toast.dismiss(activeToast.id);
+			}
+		}
+
 		for (const o of list) {
 			if (
 				!toastedOrderIds.has(o.id) &&
-				(o.payment_status === 'claimed' || o.payment_status === 'paid')
+				(o.payment_status === 'claimed' || (o.payment_status === 'paid' && o.source === 'pos'))
 			) {
 				triggerIncomingToast({
 					orderId: o.id,

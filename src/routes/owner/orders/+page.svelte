@@ -103,6 +103,10 @@
 
 	let nowMs = $state(Date.now());
 	let activeTab = $state<BoardColumn>('waiting');
+	const TAB_ORDER: BoardColumn[] = ['waiting', 'cooking', 'cancelled'];
+	const activeTabIdx = $derived(Math.max(0, TAB_ORDER.indexOf(activeTab)));
+	let mobileSwipeTrackEl: HTMLDivElement | undefined = $state();
+	let isTabSwiping = $state(false);
 	let selectedOrderId = $state<string | null>(null);
 	let mapOrder = $state<AdminOrder | null>(null);
 	let deliveryMapOpen = $state(false);
@@ -208,6 +212,7 @@
 		if (!openId || !items) return;
 		const target = items.find((o) => o.id === openId);
 		if (target) {
+			toast.dismissByTag(`incoming-order:${target.id}`);
 			openDrawer(target);
 			activeTab =
 				target.status === 'cooking'
@@ -314,9 +319,30 @@
 			}
 		})();
 
+		const unsubReconnect = wsClient.onReconnect(() => {
+			invalidate('app:orders');
+		});
+
+		let hiddenAt = 0;
+		const onVisible = () => {
+			if (document.visibilityState === 'hidden') {
+				hiddenAt = Date.now();
+				return;
+			}
+			if (document.visibilityState === 'visible') {
+				wsClient.ensureConnected();
+				if (hiddenAt > 0 && Date.now() - hiddenAt > 2500) {
+					invalidate('app:orders');
+				}
+			}
+		};
+		document.addEventListener('visibilitychange', onVisible);
+
 		return () => {
 			clearInterval(tick);
 			unsub();
+			unsubReconnect();
+			document.removeEventListener('visibilitychange', onVisible);
 		};
 	});
 
@@ -472,10 +498,11 @@
 		extra: Record<string, unknown> = {},
 		successMsg = 'Status pesanan diperbarui.'
 	) {
-		const prevSnapshot = ordersRes.data;
+		const prevItem = ordersRes.data?.items.find((x) => x.id === orderId);
 		const prepMinutes = adminCfgRes.data?.prep_minutes ?? 15;
 		const now = Date.now();
 		markLocalMutation(orderId);
+		toast.dismissByTag(`incoming-order:${orderId}`);
 
 		// Instant client-side update (no full-list refetch delay)
 		ordersRes.mutate((prev) => ({
@@ -532,10 +559,16 @@
 				...prev,
 				items: prev.items.map((item) => (item.id === orderId ? { ...item, ...updated } : item))
 			}));
-			toast.success(successMsg);
+			if (!$ownerFocusMode) toast.success(successMsg);
 		} catch (err) {
-			if (prevSnapshot) {
-				ordersRes.mutate(() => prevSnapshot);
+			if (prevItem) {
+				ordersRes.mutate((prev) => ({
+					...prev,
+					items: prev.items.map((item) => (item.id === orderId ? prevItem : item))
+				}));
+			}
+			if (err instanceof ApiError && err.status === 400) {
+				invalidate('app:orders');
 			}
 			toast.error(err instanceof ApiError ? err.message : 'Gagal memperbarui status.');
 		} finally {
@@ -543,8 +576,118 @@
 		}
 	}
 
+	function swipeMobileTabs(viewport: HTMLElement) {
+		let startX = 0;
+		let startY = 0;
+		let lastX = 0;
+		let startT = 0;
+		let viewportW = 360;
+		let locked: 'none' | 'h' | 'v' = 'none';
+		let startIdx = 0;
+		let settleTimer: number | undefined;
+
+		function onTouchStart(e: TouchEvent) {
+			if (
+				e.touches.length !== 1 ||
+				selectedOrderId !== null ||
+				mapOrder !== null ||
+				deliveryMapOpen ||
+				zoomOpen
+			) {
+				locked = 'none';
+				return;
+			}
+			const t = e.touches[0];
+			startX = t.clientX;
+			lastX = t.clientX;
+			startY = t.clientY;
+			startT = performance.now();
+			viewportW = viewport.clientWidth || window.innerWidth || 360;
+			locked = 'none';
+			startIdx = activeTabIdx;
+		}
+
+		function onTouchMove(e: TouchEvent) {
+			if (e.touches.length !== 1 || !mobileSwipeTrackEl) return;
+			const t = e.touches[0];
+			const dx = t.clientX - startX;
+			const dy = t.clientY - startY;
+			lastX = t.clientX;
+
+			if (locked === 'none') {
+				if (Math.abs(dy) > 10 && Math.abs(dy) >= Math.abs(dx)) {
+					locked = 'v';
+					return;
+				}
+				if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.25) {
+					locked = 'h';
+					if (settleTimer) clearTimeout(settleTimer);
+					isTabSwiping = true;
+					mobileSwipeTrackEl.style.transition = 'none';
+				} else {
+					return;
+				}
+			}
+
+			if (locked !== 'h') return;
+			if (e.cancelable) e.preventDefault();
+
+			let dampedDx = dx;
+			if ((startIdx === 0 && dx > 0) || (startIdx === TAB_ORDER.length - 1 && dx < 0)) {
+				dampedDx = dx * 0.28;
+			}
+			const basePx = -startIdx * viewportW;
+			mobileSwipeTrackEl.style.transform = `translate3d(${(basePx + dampedDx).toFixed(1)}px, 0, 0)`;
+		}
+
+		function onTouchEnd() {
+			if (locked !== 'h' || !mobileSwipeTrackEl) {
+				locked = 'none';
+				return;
+			}
+			locked = 'none';
+			const dx = lastX - startX;
+			const dt = Math.max(1, performance.now() - startT);
+			const vx = dx / dt;
+			const threshold = viewportW * 0.2;
+
+			let nextIdx = startIdx;
+			if ((dx < -threshold || vx < -0.35) && startIdx < TAB_ORDER.length - 1) {
+				nextIdx = startIdx + 1;
+			} else if ((dx > threshold || vx > 0.35) && startIdx > 0) {
+				nextIdx = startIdx - 1;
+			}
+
+			mobileSwipeTrackEl.style.transition = 'transform 210ms cubic-bezier(0.22, 1, 0.36, 1)';
+			mobileSwipeTrackEl.style.transform = `translate3d(${-(nextIdx * 100) / 3}%, 0, 0)`;
+			activeTab = TAB_ORDER[nextIdx];
+
+			settleTimer = window.setTimeout(() => {
+				isTabSwiping = false;
+				if (mobileSwipeTrackEl) {
+					mobileSwipeTrackEl.style.transform = `translate3d(${-(nextIdx * 100) / 3}%, 0, 0)`;
+				}
+			}, 220);
+		}
+
+		viewport.addEventListener('touchstart', onTouchStart, { passive: true });
+		viewport.addEventListener('touchmove', onTouchMove, { passive: false });
+		viewport.addEventListener('touchend', onTouchEnd, { passive: true });
+		viewport.addEventListener('touchcancel', onTouchEnd, { passive: true });
+
+		return {
+			destroy() {
+				if (settleTimer) clearTimeout(settleTimer);
+				viewport.removeEventListener('touchstart', onTouchStart);
+				viewport.removeEventListener('touchmove', onTouchMove);
+				viewport.removeEventListener('touchend', onTouchEnd);
+				viewport.removeEventListener('touchcancel', onTouchEnd);
+			}
+		};
+	}
+
 	async function extendEta(orderId: string, extraMinutes = 5) {
-		const prevSnapshot = ordersRes.data;
+		const prevItem = ordersRes.data?.items.find((x) => x.id === orderId);
 		markLocalMutation(orderId);
 
 		ordersRes.mutate((prev) => ({
@@ -567,10 +710,13 @@
 				...prev,
 				items: prev.items.map((item) => (item.id === orderId ? { ...item, ...updated } : item))
 			}));
-			toast.success(`ETA ditambah +${extraMinutes} menit.`);
+			if (!$ownerFocusMode) toast.success(`ETA ditambah +${extraMinutes} menit.`);
 		} catch (err) {
-			if (prevSnapshot) {
-				ordersRes.mutate(() => prevSnapshot);
+			if (prevItem) {
+				ordersRes.mutate((prev) => ({
+					...prev,
+					items: prev.items.map((item) => (item.id === orderId ? prevItem : item))
+				}));
 			}
 			toast.error(err instanceof ApiError ? err.message : 'Gagal menambah ETA.');
 		} finally {
@@ -1136,23 +1282,39 @@
 			</div>
 		</div>
 
-		<!-- MOBILE & TABLET LIST -->
-		<section
-			aria-label="Daftar pesanan {activeColConfig.label}"
-			class="mt-3 flex-1 md:min-h-0 md:overflow-y-auto md:overscroll-contain md:pb-3 lg:hidden"
+		<!-- MOBILE & TABLET LIST (Swipe kanan/kiri antar status, GPU translate3d) -->
+		<div
+			use:swipeMobileTabs
+			class="mt-3 flex-1 touch-pan-y overflow-x-hidden md:min-h-0 lg:hidden"
 		>
-			{#if byCol[activeTab].length === 0}
-				<div class="rounded-xl border border-dashed border-border px-4 py-12 text-center text-sm font-semibold text-muted-foreground">
-					{activeColConfig.emptyText}
-				</div>
-			{:else}
-				<ul class="grid grid-cols-1 items-start gap-3 sm:grid-cols-2">
-					{#each byCol[activeTab] as ord (ord.id)}
-						{@render orderCard(ord, activeTab)}
-					{/each}
-				</ul>
-			{/if}
-		</section>
+			<div
+				bind:this={mobileSwipeTrackEl}
+				style="transform: translate3d({-(activeTabIdx * 100) / 3}%, 0, 0); transition: transform 210ms cubic-bezier(0.22, 1, 0.36, 1);"
+				class="flex w-[300%] items-start will-change-transform"
+			>
+				{#each COLUMNS as col (col.id)}
+					{@const list = byCol[col.id]}
+					{@const isCurrent = activeTab === col.id}
+					<section
+						aria-label="Daftar pesanan {col.label}"
+						aria-hidden={!isCurrent}
+						class="w-1/3 shrink-0 px-0.5 {isCurrent || isTabSwiping ? '' : 'max-h-[70dvh] overflow-hidden'}"
+					>
+						{#if list.length === 0}
+							<div class="rounded-xl border border-dashed border-border px-4 py-12 text-center text-sm font-semibold text-muted-foreground">
+								{col.emptyText}
+							</div>
+						{:else}
+							<ul class="grid grid-cols-1 items-start gap-3 sm:grid-cols-2">
+								{#each list as ord (ord.id)}
+									{@render orderCard(ord, col.id)}
+								{/each}
+							</ul>
+						{/if}
+					</section>
+				{/each}
+			</div>
+		</div>
 
 		<!-- DESKTOP (>=1024px): 3 Kolom Kanban Berdampingan -->
 		<div class="mt-4 hidden lg:grid lg:min-h-0 lg:flex-1 lg:grid-cols-3 lg:gap-4 lg:overflow-x-auto">

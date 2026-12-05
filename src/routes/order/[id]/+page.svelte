@@ -870,7 +870,7 @@
 								Saat ini antrean di kedai sedang cukup padat sehingga verifikasi pembayaran maupun penyiapan makanan bisa memakan waktu sedikit lebih lama dari biasanya.
 							</p>
 							<p class="mt-2.5 rounded-xl bg-waiting-soft/75 px-3 py-2 text-xs font-semibold text-waiting">
-								Mohon tunggu ya — status pesananmu di halaman ini akan terus diperbarui secara langsung.
+								Status pesananmu di halaman ini akan terus diperbarui secara langsung.
 							</p>
 							<button
 								type="button"

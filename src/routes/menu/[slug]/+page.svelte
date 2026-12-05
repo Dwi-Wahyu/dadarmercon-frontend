@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { goto, invalidate } from '$app/navigation';
+	import { goto } from '$app/navigation';
+	import { scheduleMenuRefresh } from '$lib/menu-refresh';
 	import { ArrowLeft, Check, Flame, ShoppingBag, UtensilsCrossed } from 'lucide-svelte';
 	import QtyStepper from '$lib/components/QtyStepper.svelte';
 	import Skeleton from '$lib/components/Skeleton.svelte';
@@ -18,7 +19,7 @@
 	onMount(() => {
 		const unsub = wsClient.subscribe((msg) => {
 			if (msg.event === 'stock.updated' || msg.event === 'store.config_updated') {
-				invalidate('app:menu');
+				scheduleMenuRefresh();
 			}
 		});
 		return () => unsub();

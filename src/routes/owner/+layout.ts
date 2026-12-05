@@ -14,7 +14,7 @@ export type OwnerBadges = {
 	pendingReviews: number;
 	waitingOrders: Pick<
 		AdminOrder,
-		'id' | 'queue_number' | 'customer_name' | 'total_cents' | 'payment_status' | 'status'
+		'id' | 'queue_number' | 'customer_name' | 'total_cents' | 'payment_status' | 'status' | 'source'
 	>[];
 };
 
@@ -67,7 +67,8 @@ export const load: LayoutLoad = async ({ fetch, url, depends }) => {
 				customer_name: o.customer_name,
 				total_cents: o.total_cents,
 				payment_status: o.payment_status,
-				status: o.status
+				status: o.status,
+				source: o.source
 			}));
 		return {
 			verifyCount: waitingOrders.length,

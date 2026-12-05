@@ -5,6 +5,7 @@ export type ToastOptions = {
 	description?: string;
 	tone?: ToastTone;
 	duration?: number;
+	tag?: string;
 	onClick?: () => void;
 };
 
@@ -21,13 +22,18 @@ function dismiss(id: number) {
 	items = items.filter((t) => t.id !== id);
 }
 
+function dismissByTag(tag: string) {
+	items = items.filter((t) => t.tag !== tag);
+}
+
 function push(opts: ToastOptions): number {
 	const item: ToastItem = {
 		...opts,
 		tone: opts.tone ?? 'info',
 		id: ++seq
 	};
-	items = [...items, item].slice(-MAX_TOASTS);
+	const filtered = opts.tag ? items.filter((t) => t.tag !== opts.tag) : items;
+	items = [...filtered, item].slice(-MAX_TOASTS);
 	return item.id;
 }
 
@@ -58,6 +64,7 @@ type ToastApi = ((opts: ToastOptions) => number) & {
 		opts?: Pick<ToastOptions, 'duration' | 'onClick'>
 	) => number;
 	dismiss: (id: number) => void;
+	dismissByTag: (tag: string) => void;
 	readonly items: ToastItem[];
 };
 
@@ -66,7 +73,8 @@ const toastBase = Object.assign((opts: ToastOptions) => push(opts), {
 	error: make('error'),
 	warning: make('warning'),
 	info: make('info'),
-	dismiss
+	dismiss,
+	dismissByTag
 });
 
 Object.defineProperty(toastBase, 'items', {

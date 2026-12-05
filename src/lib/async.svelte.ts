@@ -23,6 +23,7 @@ export function createAsyncResource<T>(
 	let loading = $state(true);
 	let refreshing = $state(false);
 	let lastFilterKey: string | undefined = undefined;
+	let lastPromise: Promise<T> | undefined = undefined;
 	let seq = 0;
 
 	$effect(() => {
@@ -30,6 +31,10 @@ export function createAsyncResource<T>(
 		const filterKey = getFilterKey();
 
 		untrack(() => {
+			if (promise === lastPromise && lastFilterKey === filterKey) {
+				return;
+			}
+			lastPromise = promise;
 			const isFilterOrInitial = data === undefined || lastFilterKey !== filterKey;
 			lastFilterKey = filterKey;
 
