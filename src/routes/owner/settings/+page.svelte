@@ -4,9 +4,11 @@
 		AlertTriangle,
 		Bell,
 		Calculator,
+		Check,
 		Clock3,
 		ImagePlus,
 		Loader2,
+		Lock,
 		Minus,
 		Plus,
 		QrCode,
@@ -31,22 +33,21 @@
 	const configRes = createAsyncResource(() => data.config);
 	const menuRes = createAsyncResource(() => data.menu);
 
-	// Display Mon -> Sun (same order as latest-update-ui-refference)
+	// Display Mon -> Sun (same order as reference)
 	const WEEK_DISPLAY_ORDER = [1, 2, 3, 4, 5, 6, 0];
 
 	const INPUT_CLS =
 		'min-h-12 w-full rounded-xl border-2 border-border bg-card px-4 text-base text-foreground placeholder:text-muted-foreground transition-colors duration-150 focus:border-primary focus:outline-none';
-	const FOOT_BTN_PRIMARY =
-		'inline-flex h-11 items-center justify-center gap-2 rounded-md bg-primary px-4 text-sm font-semibold text-on-primary transition-colors hover:bg-primary-strong disabled:opacity-50';
 	const FOOT_BTN_SECONDARY =
 		'inline-flex h-11 items-center justify-center gap-2 rounded-md border border-border bg-card px-4 text-sm font-semibold text-foreground transition-colors hover:border-primary/40 hover:bg-background disabled:opacity-50';
 	const TIME_INPUT_CLS =
-		'min-h-11 rounded-lg border border-border bg-background px-2 text-center text-sm font-bold text-foreground tabular-nums focus:border-primary focus:outline-none';
+		'min-h-11 w-[4.5rem] rounded-lg border border-border bg-background px-2 text-center text-base font-bold text-foreground tabular-nums focus:border-primary focus:outline-none';
 
 	let initialized = $state(false);
 	let storeName = $state('');
 	let location = $state('');
 	let waNumber = $state('');
+	let waError = $state('');
 	let qrisNmid = $state('');
 	let openMode = $state<OpenMode>('auto');
 	let closedNote = $state('');
@@ -58,6 +59,13 @@
 	let soundProof = $state(true);
 	let profitMode = $state<ProfitMode>('COGS');
 	let hours = $state<BusinessHour[]>([]);
+
+	// Lock states (locked by default matching Settings.tsx)
+	let prepLocked = $state(true);
+	let scheduleLocked = $state(true);
+	let qrisLocked = $state(true);
+	let profileLocked = $state(true);
+	let confirmSave = $state<'profile' | 'qris' | null>(null);
 
 	let savingPrep = $state(false);
 	let savingHours = $state(false);
@@ -74,7 +82,8 @@
 
 	$effect(() => {
 		const cfg = configRes.data;
-		if (cfg && !initialized) {
+		if (!cfg) return;
+		if (!initialized) {
 			initialized = true;
 			storeName = cfg.store_name;
 			location = cfg.location;
@@ -90,10 +99,35 @@
 			soundProof = cfg.sound_proof;
 			profitMode = cfg.profit_mode ?? 'COGS';
 			hours = cfg.business_hours.map((h) => ({ ...h }));
+			return;
+		}
+		// Keep live fields synced on WS/invalidation when sections are locked
+		openMode = cfg.open_mode;
+		soundOrder = cfg.sound_order;
+		soundProof = cfg.sound_proof;
+		profitMode = cfg.profit_mode ?? 'COGS';
+		if (prepLocked) {
+			prepMinutes = cfg.prep_minutes;
+			prepStr = String(cfg.prep_minutes);
+		}
+		if (scheduleLocked) {
+			hours = cfg.business_hours.map((h) => ({ ...h }));
+		}
+		if (qrisLocked) {
+			qrisNmid = cfg.qris_nmid;
+			payWindowMinutes = cfg.pay_window_minutes;
+		}
+		if (profileLocked) {
+			storeName = cfg.store_name;
+			location = cfg.location;
+			waNumber = cfg.wa_number;
+			closedNote = cfg.closed_note;
+			receiptFooter = cfg.receipt_footer;
 		}
 	});
 
 	async function setStoreMode(mode: OpenMode): Promise<boolean> {
+		if (togglingStore) return false;
 		togglingStore = true;
 		try {
 			await apiFetch('/api/config', {
@@ -112,10 +146,23 @@
 		}
 	}
 
-	async function commitPrep(raw: number) {
-		const n = Math.min(120, Math.max(1, Math.round(raw) || 1));
+	function clampPrep(raw: number): number {
+		return Math.min(120, Math.max(1, Math.round(raw) || 1));
+	}
+
+	function cancelPrep() {
+		prepStr = String(prepMinutes);
+		prepLocked = true;
+	}
+
+	async function savePrep() {
+		const n = clampPrep(Number(prepStr));
 		prepStr = String(n);
-		if (n === prepMinutes) return;
+		if (n === prepMinutes) {
+			prepLocked = true;
+			globalToast.info('Estimasi pengerjaan tidak berubah.');
+			return;
+		}
 		savingPrep = true;
 		try {
 			await apiFetch('/api/config', {
@@ -124,6 +171,7 @@
 				body: JSON.stringify({ prep_minutes: n })
 			});
 			prepMinutes = n;
+			prepLocked = true;
 			await Promise.all([invalidate('app:admin-config'), invalidate('app:config')]);
 			globalToast.success(`Estimasi pengerjaan diatur ${n} menit.`);
 		} catch (err) {
@@ -132,6 +180,13 @@
 		} finally {
 			savingPrep = false;
 		}
+	}
+
+	function cancelSchedule() {
+		if (configRes.data) {
+			hours = configRes.data.business_hours.map((h) => ({ ...h }));
+		}
+		scheduleLocked = true;
 	}
 
 	async function saveHours(e: Event) {
@@ -143,6 +198,7 @@
 				auth: true,
 				body: JSON.stringify({ business_hours: hours })
 			});
+			scheduleLocked = true;
 			await Promise.all([invalidate('app:admin-config'), invalidate('app:config')]);
 			globalToast.success('Jadwal jam operasional mingguan berhasil disimpan.');
 		} catch (err) {
@@ -219,50 +275,89 @@
 		}
 	}
 
-	async function saveQris(e: Event) {
-		e.preventDefault();
-		savingQris = true;
-		try {
-			await apiFetch('/api/config', {
-				method: 'PATCH',
-				auth: true,
-				body: JSON.stringify({
-					qris_nmid: qrisNmid.trim(),
-					pay_window_minutes: Number(payWindowMinutes)
-				})
-			});
-			await Promise.all([invalidate('app:admin-config'), invalidate('app:config')]);
-			globalToast.success('Pengaturan NMID QRIS & batas bayar berhasil disimpan.');
-		} catch (err) {
-			globalToast.error(err instanceof ApiError ? err.message : 'Gagal menyimpan pengaturan QRIS.');
-		} finally {
-			savingQris = false;
+	function cancelQris() {
+		if (configRes.data) {
+			qrisNmid = configRes.data.qris_nmid;
+			payWindowMinutes = configRes.data.pay_window_minutes;
 		}
+		qrisError = '';
+		qrisLocked = true;
 	}
 
-	async function saveProfile(e: Event) {
+	function requestSaveQris(e: Event) {
 		e.preventDefault();
-		const cleanedWa = waNumber.replace(/\D/g, '') || waNumber.trim();
-		waNumber = cleanedWa;
-		savingProfile = true;
-		try {
-			await apiFetch('/api/config', {
-				method: 'PATCH',
-				auth: true,
-				body: JSON.stringify({
-					store_name: storeName.trim(),
-					location: location.trim(),
-					wa_number: cleanedWa,
-					closed_note: closedNote.trim(),
-					receipt_footer: receiptFooter.trim()
-				})
-			});
-			await Promise.all([invalidate('app:admin-config'), invalidate('app:config')]);
-			globalToast.success('Informasi kedai & nomor WhatsApp berhasil disimpan.');
-		} catch (err) {
-			globalToast.error(err instanceof ApiError ? err.message : 'Gagal menyimpan profil kedai.');
-		} finally {
-			savingProfile = false;
+		confirmSave = 'qris';
+	}
+
+	function cancelProfile() {
+		if (configRes.data) {
+			storeName = configRes.data.store_name;
+			location = configRes.data.location;
+			waNumber = configRes.data.wa_number;
+			closedNote = configRes.data.closed_note;
+			receiptFooter = configRes.data.receipt_footer;
+		}
+		waError = '';
+		profileLocked = true;
+	}
+
+	function requestSaveProfile(e: Event) {
+		e.preventDefault();
+		const cleaned = waNumber.replace(/\D/g, '');
+		if (!cleaned) {
+			waError = 'Nomor WhatsApp kasir wajib diisi.';
+			return;
+		}
+		waError = '';
+		confirmSave = 'profile';
+	}
+
+	async function commitConfirmedSave() {
+		if (confirmSave === 'qris') {
+			savingQris = true;
+			try {
+				await apiFetch('/api/config', {
+					method: 'PATCH',
+					auth: true,
+					body: JSON.stringify({
+						qris_nmid: qrisNmid.trim(),
+						pay_window_minutes: Number(payWindowMinutes)
+					})
+				});
+				qrisLocked = true;
+				confirmSave = null;
+				await Promise.all([invalidate('app:admin-config'), invalidate('app:config')]);
+				globalToast.success('Pengaturan QRIS & NMID berhasil disimpan dan dikunci.');
+			} catch (err) {
+				globalToast.error(err instanceof ApiError ? err.message : 'Gagal menyimpan pengaturan QRIS.');
+			} finally {
+				savingQris = false;
+			}
+		} else if (confirmSave === 'profile') {
+			const cleanedWa = waNumber.replace(/\D/g, '') || waNumber.trim();
+			waNumber = cleanedWa;
+			savingProfile = true;
+			try {
+				await apiFetch('/api/config', {
+					method: 'PATCH',
+					auth: true,
+					body: JSON.stringify({
+						store_name: storeName.trim(),
+						location: location.trim(),
+						wa_number: cleanedWa,
+						closed_note: closedNote.trim(),
+						receipt_footer: receiptFooter.trim()
+					})
+				});
+				profileLocked = true;
+				confirmSave = null;
+				await Promise.all([invalidate('app:admin-config'), invalidate('app:config')]);
+				globalToast.success('Profil Kedai & WhatsApp berhasil disimpan dan dikunci.');
+			} catch (err) {
+				globalToast.error(err instanceof ApiError ? err.message : 'Gagal menyimpan profil kedai.');
+			} finally {
+				savingProfile = false;
+			}
 		}
 	}
 
@@ -337,6 +432,58 @@
 	}
 </script>
 
+{#snippet lockHeader(
+	Icon: typeof Clock3,
+	title: string,
+	id: string,
+	locked: boolean,
+	saving: boolean,
+	onUnlock: () => void,
+	onCancel: () => void,
+	onSave?: () => void
+)}
+	<div class="flex items-center justify-between gap-3 border-b border-border px-4 py-3">
+		<h2 {id} class="flex min-w-0 items-center gap-2 text-base font-bold">
+			<Icon class="size-5 shrink-0 text-primary" aria-hidden="true" />
+			<span class="truncate">{title}</span>
+		</h2>
+		{#if locked}
+			<button
+				type="button"
+				onclick={onUnlock}
+				class="flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-border bg-card px-3 text-xs font-medium hover:bg-muted"
+			>
+				<Lock class="size-3.5" aria-hidden="true" />
+				Buka Kunci
+			</button>
+		{:else}
+			<div class="flex shrink-0 items-center gap-2">
+				<button
+					type="button"
+					disabled={saving}
+					onclick={onCancel}
+					class="h-8 rounded-lg border border-border bg-card px-3 text-xs font-medium hover:bg-muted disabled:opacity-50"
+				>
+					Batal
+				</button>
+				<button
+					type={onSave ? 'button' : 'submit'}
+					disabled={saving}
+					onclick={onSave}
+					class="flex h-8 items-center gap-1.5 rounded-lg bg-primary px-3 text-xs font-medium text-on-primary hover:bg-primary-strong disabled:opacity-50"
+				>
+					{#if saving}
+						<Loader2 class="size-3.5 animate-spin" aria-hidden="true" />
+					{:else}
+						<Check class="size-3.5" aria-hidden="true" />
+					{/if}
+					Simpan &amp; Kunci
+				</button>
+			</div>
+		{/if}
+	</div>
+{/snippet}
+
 <main class="flex-1 bg-background px-4 py-4 md:min-h-0 md:overflow-y-auto lg:px-6">
 	<div class="mx-auto flex w-full max-w-7xl flex-col gap-3 md:gap-4">
 		{#if configRes.loading}
@@ -351,12 +498,14 @@
 			{@const cfg = configRes.data}
 			{@const status = getStoreOpenStatus(hours.length ? hours : cfg.business_hours, openMode, closedNote)}
 
-			<!-- STATUS OPERASIONAL: satu baris kontrol (identik dengan Settings.tsx) -->
+			<!-- STATUS OPERASIONAL -->
 			<section aria-label="Status operasional kedai" class="flex flex-col gap-1">
 				<div class="flex items-center justify-between gap-4 rounded-lg border border-border bg-card p-4">
 					<div class="flex min-w-0 items-center gap-3">
 						<span
-							class="size-3 shrink-0 rounded-full {status.open ? 'bg-done' : 'bg-primary'}"
+							class="size-3 shrink-0 rounded-full transition-colors duration-150 {status.open
+								? 'bg-done'
+								: 'bg-primary/50'}"
 							aria-hidden="true"
 						></span>
 						<div class="min-w-0">
@@ -376,14 +525,16 @@
 						disabled={togglingStore}
 						aria-checked={status.open}
 						aria-label="Ubah status kedai menjadi {status.open ? 'Tutup' : 'Buka'}"
-						onclick={async () => {
+						onclick={async (e) => {
+							e.stopPropagation();
+							if (togglingStore) return;
 							if (status.open) {
 								if (await setStoreMode('closed')) globalToast.success('Kedai ditutup sementara.');
 							} else {
 								openModal = true;
 							}
 						}}
-						class="grid h-11 shrink-0 place-items-center px-1"
+						class="grid h-11 min-w-11 shrink-0 place-items-center px-1"
 					>
 						{#if togglingStore}
 							<Loader2 class="size-5 animate-spin text-muted-foreground" aria-hidden="true" />
@@ -424,21 +575,32 @@
 			<div class="grid grid-cols-1 gap-px overflow-hidden rounded-xl border border-border bg-border md:grid-cols-2">
 				<!-- ESTIMASI PENGERJAAN -->
 				<section aria-labelledby="prep-title" class="flex min-w-0 flex-col bg-card md:col-span-2">
-					<h2 id="prep-title" class="flex items-center gap-2 border-b border-border px-4 py-3 text-base font-bold">
-						<Timer class="size-5 shrink-0 text-primary" aria-hidden="true" />
-						Estimasi Pengerjaan
-					</h2>
-					<div class="flex flex-wrap items-center gap-x-6 gap-y-3 p-4">
-						<div class="flex items-center gap-2">
-							<button
-								type="button"
-								disabled={savingPrep}
-								onclick={() => commitPrep((Number(prepStr) || 0) - 5)}
-								class="grid size-11 place-items-center rounded-md border border-border bg-card hover:bg-background disabled:opacity-50"
-								aria-label="Kurangi 5 menit"
-							>
-								<Minus class="size-4" strokeWidth={3} aria-hidden="true" />
-							</button>
+					{@render lockHeader(
+						Timer,
+						'Estimasi Pengerjaan',
+						'prep-title',
+						prepLocked,
+						savingPrep,
+						() => {
+							prepStr = String(prepMinutes);
+							prepLocked = false;
+						},
+						cancelPrep,
+						savePrep
+					)}
+					<div class="p-4">
+						<div class="flex flex-wrap items-center gap-2">
+							{#if !prepLocked}
+								<button
+									type="button"
+									disabled={savingPrep}
+									onclick={() => (prepStr = String(clampPrep((Number(prepStr) || 0) - 5)))}
+									class="grid h-10 w-10 place-items-center rounded-lg border border-border bg-card hover:bg-background disabled:opacity-50"
+									aria-label="Kurangi 5 menit"
+								>
+									<Minus class="size-4" strokeWidth={3} aria-hidden="true" />
+								</button>
+							{/if}
 							<label for="prep-minutes" class="sr-only">
 								Estimasi pengerjaan per pesanan (menit)
 							</label>
@@ -447,37 +609,41 @@
 								type="text"
 								inputMode="numeric"
 								value={prepStr}
+								readonly={prepLocked}
+								tabindex={prepLocked ? -1 : 0}
 								oninput={(e) => (prepStr = e.currentTarget.value.replace(/\D/g, '').slice(0, 3))}
-								onblur={() => commitPrep(Number(prepStr))}
-								onkeydown={(e) => e.key === 'Enter' && commitPrep(Number(prepStr))}
-								class="h-11 w-20 rounded-md border border-border bg-background px-2 text-center text-base font-bold tabular-nums focus:border-primary focus:outline-none"
+								class="h-10 w-20 rounded-lg border px-2 text-center font-semibold tabular-nums focus:outline-none {prepLocked
+									? 'border-border bg-muted/50 text-foreground/75'
+									: 'border-border bg-background focus:border-primary'}"
 							/>
-							<button
-								type="button"
-								disabled={savingPrep}
-								onclick={() => commitPrep((Number(prepStr) || 0) + 5)}
-								class="grid size-11 place-items-center rounded-md bg-primary text-on-primary hover:bg-primary-strong disabled:opacity-50"
-								aria-label="Tambah 5 menit"
-							>
-								<Plus class="size-4" strokeWidth={3} aria-hidden="true" />
-							</button>
-							<span class="text-sm font-bold text-muted-foreground">menit / pesanan</span>
-						</div>
-						<div class="flex flex-wrap gap-2" role="group" aria-label="Pilihan cepat">
-							{#each [10, 15, 20, 30, 45] as m (m)}
+							{#if !prepLocked}
 								<button
 									type="button"
 									disabled={savingPrep}
-									onclick={() => commitPrep(m)}
-									aria-pressed={prepMinutes === m}
-									class="h-11 rounded-md border px-3 text-sm font-bold tabular-nums transition-colors {prepMinutes ===
-									m
-										? 'border-primary bg-primary/10 text-primary'
-										: 'border-border bg-card text-foreground hover:bg-background'}"
+									onclick={() => (prepStr = String(clampPrep((Number(prepStr) || 0) + 5)))}
+									class="grid h-10 w-10 place-items-center rounded-lg bg-primary text-on-primary hover:bg-primary-strong disabled:opacity-50"
+									aria-label="Tambah 5 menit"
 								>
-									{m} mnt
+									<Plus class="size-4" strokeWidth={3} aria-hidden="true" />
 								</button>
-							{/each}
+							{/if}
+							<span class="mr-2 text-sm text-muted-foreground">menit / pesanan</span>
+							{#if !prepLocked}
+								{#each [10, 15, 20, 30, 45] as m (m)}
+									<button
+										type="button"
+										disabled={savingPrep}
+										onclick={() => (prepStr = String(m))}
+										aria-pressed={Number(prepStr) === m}
+										class="h-10 rounded-lg border px-3.5 text-sm font-medium tabular-nums transition-colors {Number(prepStr) ===
+										m
+											? 'border-primary bg-primary/10 text-primary'
+											: 'border-border bg-card text-foreground hover:bg-background'}"
+									>
+										{m} mnt
+									</button>
+								{/each}
+							{/if}
 						</div>
 					</div>
 				</section>
@@ -562,74 +728,84 @@
 
 				<!-- JADWAL OPERASIONAL -->
 				<form onsubmit={saveHours} class="flex min-w-0 flex-col bg-card">
-					<h2 class="flex items-center gap-2 border-b border-border px-4 py-3 text-base font-bold">
-						<Clock3 class="size-5 shrink-0 text-primary" aria-hidden="true" />
-						Jam Operasional
-					</h2>
-					<ul class="flex-1 divide-y divide-border px-4">
-						{#each WEEK_DISPLAY_ORDER as dow (dow)}
-							{@const row = hours.find((h) => h.day_of_week === dow)}
-							{#if row}
-								{@const isOpenDay = !row.is_closed}
-								<li class="flex min-h-14 items-center gap-2 py-2">
-									<span class="w-20 shrink-0 font-bold text-foreground">{dayName(row.day_of_week)}</span>
-									<button
-										type="button"
-										role="switch"
-										aria-checked={isOpenDay}
-										aria-label="Hari {dayName(row.day_of_week)} {isOpenDay ? 'Buka' : 'Tutup'}"
-										onclick={() => {
-											row.is_closed = !row.is_closed;
-											if (!row.is_closed && (!row.open_time || !row.close_time)) {
-												row.open_time = '07:00';
-												row.close_time = '17:00';
-											}
-										}}
-										class="min-h-11 min-w-16 rounded-lg px-3 text-sm font-extrabold transition-colors {isOpenDay
-											? 'bg-done-soft text-done'
-											: 'bg-muted text-muted-foreground'}"
-									>
-										{isOpenDay ? 'Buka' : 'Tutup'}
-									</button>
-									{#if isOpenDay}
-										<div class="ml-auto flex items-center gap-1">
-											<input
-												id="open-{dow}"
-												type="time"
-												aria-label="Jam buka {dayName(row.day_of_week)}"
-												bind:value={row.open_time}
-												class={TIME_INPUT_CLS}
-											/>
-											<span class="font-bold text-muted-foreground">–</span>
-											<input
-												id="close-{dow}"
-												type="time"
-												aria-label="Jam tutup {dayName(row.day_of_week)}"
-												bind:value={row.close_time}
-												class={TIME_INPUT_CLS}
-											/>
-										</div>
-									{:else}
-										<span class="ml-auto text-xs font-bold text-muted-foreground">Libur</span>
-									{/if}
-								</li>
-							{/if}
-						{/each}
-					</ul>
-					<div class="flex justify-end border-t border-border px-4 py-3">
-						<button type="submit" disabled={savingHours} class={FOOT_BTN_PRIMARY}>
-							{#if savingHours}<Loader2 class="size-4 animate-spin" aria-hidden="true" />{/if}
-							Simpan Jadwal
-						</button>
-					</div>
+					{@render lockHeader(
+						Clock3,
+						'Jam Operasional',
+						'schedule-title',
+						scheduleLocked,
+						savingHours,
+						() => (scheduleLocked = false),
+						cancelSchedule
+					)}
+					<fieldset disabled={scheduleLocked} class="m-0 min-w-0 flex-1 border-0 p-0">
+						<ul
+							class="divide-y divide-border px-4 {scheduleLocked
+								? 'pointer-events-none opacity-75 select-none'
+								: ''}"
+						>
+							{#each WEEK_DISPLAY_ORDER as dow (dow)}
+								{@const row = hours.find((h) => h.day_of_week === dow)}
+								{#if row}
+									{@const isOpenDay = !row.is_closed}
+									<li class="flex min-h-14 items-center gap-2 py-2">
+										<span class="w-16 shrink-0 font-bold text-foreground">{dayName(row.day_of_week)}</span>
+										<button
+											type="button"
+											role="switch"
+											aria-checked={isOpenDay}
+											aria-label="Hari {dayName(row.day_of_week)} {isOpenDay ? 'Buka' : 'Tutup'}"
+											onclick={() => {
+												row.is_closed = !row.is_closed;
+												if (!row.is_closed && (!row.open_time || !row.close_time)) {
+													row.open_time = '07:00';
+													row.close_time = '17:00';
+												}
+											}}
+											class="min-h-11 min-w-16 rounded-lg px-3 text-sm font-extrabold transition-colors {isOpenDay
+												? 'bg-done-soft text-done'
+												: 'bg-muted text-muted-foreground'}"
+										>
+											{isOpenDay ? 'Buka' : 'Tutup'}
+										</button>
+										{#if isOpenDay}
+											<div class="ml-auto flex items-center gap-1">
+												<input
+													id="open-{dow}"
+													type="time"
+													aria-label="Jam buka {dayName(row.day_of_week)}"
+													bind:value={row.open_time}
+													class={TIME_INPUT_CLS}
+												/>
+												<span class="font-bold text-muted-foreground">–</span>
+												<input
+													id="close-{dow}"
+													type="time"
+													aria-label="Jam tutup {dayName(row.day_of_week)}"
+													bind:value={row.close_time}
+													class={TIME_INPUT_CLS}
+												/>
+											</div>
+										{:else}
+											<span class="ml-auto text-xs font-bold text-muted-foreground">Libur</span>
+										{/if}
+									</li>
+								{/if}
+							{/each}
+						</ul>
+					</fieldset>
 				</form>
 
 				<!-- QRIS & NMID -->
-				<form onsubmit={saveQris} class="flex min-w-0 flex-col bg-card">
-					<h2 class="flex items-center gap-2 border-b border-border px-4 py-3 text-base font-bold">
-						<QrCode class="size-5 shrink-0 text-primary" aria-hidden="true" />
-						QRIS &amp; NMID
-					</h2>
+				<form onsubmit={requestSaveQris} class="flex min-w-0 flex-col bg-card">
+					{@render lockHeader(
+						QrCode,
+						'QRIS & NMID',
+						'qris-title',
+						qrisLocked,
+						savingQris,
+						() => (qrisLocked = false),
+						cancelQris
+					)}
 					<input
 						bind:this={qrisFileInput}
 						id="qris-upload-file"
@@ -638,7 +814,7 @@
 						onchange={uploadQrisImage}
 						class="sr-only"
 					/>
-					<div class="flex flex-1 flex-col gap-4 p-4">
+					<fieldset disabled={qrisLocked} class="m-0 flex min-w-0 flex-1 flex-col gap-4 border-0 p-4">
 						<div class="flex items-center gap-4">
 							<div class="shrink-0 rounded-lg border border-border bg-white p-2">
 								{#if cfg.qris_image_url}
@@ -652,29 +828,33 @@
 								{/if}
 							</div>
 							<div class="flex min-w-0 flex-col items-start gap-2">
-								<button
-									type="button"
-									disabled={uploadingQr}
-									onclick={() => qrisFileInput?.click()}
-									class="inline-flex min-h-11 items-center gap-2 rounded-lg border border-primary/40 bg-card px-3 text-sm font-bold text-primary hover:border-primary hover:bg-primary/10 disabled:opacity-50"
-								>
-									{#if uploadingQr}
-										<Loader2 class="size-4 animate-spin" aria-hidden="true" />
-									{:else}
-										<ImagePlus class="size-4" aria-hidden="true" />
-									{/if}
-									Unggah QRIS
-								</button>
-								{#if cfg.qris_image_url}
+								{#if qrisLocked}
+									<p class="text-xs text-muted-foreground">Tekan Buka Kunci untuk mengganti QRIS</p>
+								{:else}
 									<button
 										type="button"
-										disabled={resettingQr}
-										onclick={resetQrisImage}
-										class="inline-flex min-h-11 items-center gap-1.5 rounded-lg px-2 text-sm font-bold text-muted-foreground hover:text-foreground disabled:opacity-50"
+										disabled={uploadingQr}
+										onclick={() => qrisFileInput?.click()}
+										class="inline-flex min-h-11 items-center gap-2 rounded-lg border border-primary/40 bg-card px-3 text-sm font-bold text-primary hover:border-primary hover:bg-primary/10 disabled:opacity-50"
 									>
-										{#if resettingQr}<Loader2 class="size-3.5 animate-spin" aria-hidden="true" />{/if}
-										Reset
+										{#if uploadingQr}
+											<Loader2 class="size-4 animate-spin" aria-hidden="true" />
+										{:else}
+											<ImagePlus class="size-4" aria-hidden="true" />
+										{/if}
+										Unggah QRIS
 									</button>
+									{#if cfg.qris_image_url}
+										<button
+											type="button"
+											disabled={resettingQr}
+											onclick={resetQrisImage}
+											class="inline-flex min-h-11 items-center gap-1.5 rounded-lg px-2 text-sm font-bold text-muted-foreground hover:text-foreground disabled:opacity-50"
+										>
+											{#if resettingQr}<Loader2 class="size-3.5 animate-spin" aria-hidden="true" />{/if}
+											Reset
+										</button>
+									{/if}
 								{/if}
 								{#if qrisError}
 									<p class="text-xs font-bold text-primary-strong" role="alert">{qrisError}</p>
@@ -687,8 +867,11 @@
 							<input
 								id="settings-nmid"
 								bind:value={qrisNmid}
+								readonly={qrisLocked}
 								placeholder="ID1025 3348 1190"
-								class="{INPUT_CLS} font-semibold tabular-nums"
+								class="{INPUT_CLS} font-semibold tabular-nums {qrisLocked
+									? 'pointer-events-none bg-muted/50 text-muted-foreground select-none'
+									: ''}"
 							/>
 						</div>
 
@@ -700,33 +883,38 @@
 								min="1"
 								max="60"
 								bind:value={payWindowMinutes}
-								class="{INPUT_CLS} font-semibold tabular-nums"
+								readonly={qrisLocked}
+								class="{INPUT_CLS} font-semibold tabular-nums {qrisLocked
+									? 'pointer-events-none bg-muted/50 text-muted-foreground select-none'
+									: ''}"
 							/>
 						</div>
-					</div>
-					<div class="flex justify-end border-t border-border px-4 py-3">
-						<button type="submit" disabled={savingQris} class={FOOT_BTN_SECONDARY}>
-							{#if savingQris}<Loader2 class="size-4 animate-spin" aria-hidden="true" />{/if}
-							Simpan QRIS
-						</button>
-					</div>
+					</fieldset>
 				</form>
 
 				<!-- PROFIL KEDAI & WHATSAPP -->
-				<form onsubmit={saveProfile} class="flex min-w-0 flex-col bg-card">
-					<h2 class="flex items-center gap-2 border-b border-border px-4 py-3 text-base font-bold">
-						<Store class="size-5 shrink-0 text-primary" aria-hidden="true" />
-						Profil Kedai &amp; WhatsApp
-					</h2>
-					<div class="flex flex-1 flex-col gap-4 p-4">
+				<form onsubmit={requestSaveProfile} class="flex min-w-0 flex-col bg-card">
+					{@render lockHeader(
+						Store,
+						'Profil Kedai & WhatsApp',
+						'profile-title',
+						profileLocked,
+						savingProfile,
+						() => (profileLocked = false),
+						cancelProfile
+					)}
+					<fieldset disabled={profileLocked} class="m-0 flex min-w-0 flex-1 flex-col gap-4 border-0 p-4">
 						<div class="flex flex-col gap-2">
 							<label for="store-name" class="text-sm font-bold">Nama Kedai</label>
 							<input
 								id="store-name"
 								required
 								bind:value={storeName}
+								readonly={profileLocked}
 								placeholder="Kantin Dadar Mercon"
-								class={INPUT_CLS}
+								class="{INPUT_CLS} {profileLocked
+									? 'pointer-events-none bg-muted/50 text-muted-foreground select-none'
+									: ''}"
 							/>
 						</div>
 						<div class="flex flex-col gap-2">
@@ -734,8 +922,11 @@
 							<input
 								id="store-location"
 								bind:value={location}
+								readonly={profileLocked}
 								placeholder="Kantin Pusat, lantai dasar Gedung Student Center"
-								class={INPUT_CLS}
+								class="{INPUT_CLS} {profileLocked
+									? 'pointer-events-none bg-muted/50 text-muted-foreground select-none'
+									: ''}"
 							/>
 						</div>
 						<div class="flex flex-col gap-2">
@@ -745,11 +936,23 @@
 								type="tel"
 								inputMode="numeric"
 								required
-								bind:value={waNumber}
+								value={waNumber}
+								readonly={profileLocked}
+								oninput={(e) => {
+									waNumber = e.currentTarget.value;
+									if (waError && waNumber.replace(/\D/g, '')) waError = '';
+								}}
 								placeholder="6281234567890"
-								class="{INPUT_CLS} font-semibold tabular-nums"
+								aria-invalid={Boolean(waError)}
+								class="{INPUT_CLS} font-semibold tabular-nums {profileLocked
+									? 'pointer-events-none bg-muted/50 text-muted-foreground select-none'
+									: ''}"
 							/>
-							<p class="text-xs text-muted-foreground">Format 62..., tanpa tanda +</p>
+							{#if waError}
+								<p class="text-xs font-semibold text-primary" role="alert">{waError}</p>
+							{:else}
+								<p class="text-xs text-muted-foreground">Format 62..., tanpa tanda +</p>
+							{/if}
 						</div>
 						<div class="grid gap-3 sm:grid-cols-2">
 							<div class="flex flex-col gap-2">
@@ -759,22 +962,26 @@
 								<input
 									id="cfg-closed-note"
 									bind:value={closedNote}
+									readonly={profileLocked}
 									placeholder="Buka lagi jam 13.00"
-									class={INPUT_CLS}
+									class="{INPUT_CLS} {profileLocked
+										? 'pointer-events-none bg-muted/50 text-muted-foreground select-none'
+										: ''}"
 								/>
 							</div>
 							<div class="flex flex-col gap-2">
 								<label for="cfg-footer" class="text-sm font-bold">Footer Struk Thermal</label>
-								<input id="cfg-footer" bind:value={receiptFooter} class={INPUT_CLS} />
+								<input
+									id="cfg-footer"
+									bind:value={receiptFooter}
+									readonly={profileLocked}
+									class="{INPUT_CLS} {profileLocked
+										? 'pointer-events-none bg-muted/50 text-muted-foreground select-none'
+										: ''}"
+								/>
 							</div>
 						</div>
-					</div>
-					<div class="flex justify-end border-t border-border px-4 py-3">
-						<button type="submit" disabled={savingProfile} class={FOOT_BTN_PRIMARY}>
-							{#if savingProfile}<Loader2 class="size-4 animate-spin" aria-hidden="true" />{/if}
-							Simpan Profil
-						</button>
-					</div>
+					</fieldset>
 				</form>
 
 				<!-- SUARA NOTIFIKASI -->
@@ -845,6 +1052,74 @@
 		{/if}
 	</div>
 </main>
+
+<!-- CONFIRM SAVE PROFILE / QRIS MODAL -->
+{#if confirmSave}
+	{@const busy = savingProfile || savingQris}
+	<div
+		class="fixed inset-0 z-50 grid place-items-center bg-black/35 p-4 backdrop-blur-[2px]"
+		role="alertdialog"
+		aria-modal="true"
+		aria-labelledby="confirm-save-title"
+		aria-describedby="confirm-save-desc"
+		tabindex="-1"
+		onkeydown={(e) => e.key === 'Escape' && !busy && (confirmSave = null)}
+		onclick={() => !busy && (confirmSave = null)}
+	>
+		<div
+			class="w-full max-w-md rounded-2xl border border-border bg-card p-6 shadow-lg"
+			role="presentation"
+			onclick={(e) => e.stopPropagation()}
+		>
+			<h2 id="confirm-save-title" class="text-xl font-bold">
+				{confirmSave === 'profile'
+					? 'Simpan Perubahan Profil & WhatsApp?'
+					: 'Simpan Perubahan QRIS & NMID?'}
+			</h2>
+			<p id="confirm-save-desc" class="mt-2 text-sm text-muted-foreground">
+				{confirmSave === 'profile'
+					? 'Apakah Anda yakin ingin menyimpan perubahan ini? Nomor WhatsApp yang disimpan akan langsung digunakan sebagai tujuan chat kasir saat pelanggan mengajukan refund.'
+					: 'Apakah Anda yakin ingin menyimpan perubahan ini? NMID QRIS dan batas waktu bayar baru akan langsung diterapkan pada halaman pembayaran pelanggan.'}
+			</p>
+			<dl class="mt-4 space-y-2 rounded-lg border border-border bg-muted/40 px-3.5 py-3 text-sm">
+				{#if confirmSave === 'profile'}
+					<div class="flex items-center justify-between gap-3">
+						<dt class="text-muted-foreground">Nomor WhatsApp baru</dt>
+						<dd class="font-semibold tabular-nums">{waNumber.replace(/\D/g, '')}</dd>
+					</div>
+				{:else}
+					<div class="flex items-center justify-between gap-3">
+						<dt class="text-muted-foreground">NMID QRIS baru</dt>
+						<dd class="font-semibold tabular-nums">{qrisNmid.trim() || '—'}</dd>
+					</div>
+					<div class="flex items-center justify-between gap-3">
+						<dt class="text-muted-foreground">Batas waktu bayar</dt>
+						<dd class="font-semibold tabular-nums">{payWindowMinutes} menit</dd>
+					</div>
+				{/if}
+			</dl>
+			<div class="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+				<button
+					type="button"
+					disabled={busy}
+					onclick={() => (confirmSave = null)}
+					class="inline-flex h-10 items-center justify-center rounded-md border border-border bg-card px-4 text-sm font-semibold hover:bg-muted disabled:opacity-50"
+				>
+					Periksa Lagi
+				</button>
+				<button
+					type="button"
+					disabled={busy}
+					onclick={commitConfirmedSave}
+					class="inline-flex h-10 items-center justify-center gap-1.5 rounded-md bg-primary px-4 text-sm font-semibold text-on-primary hover:bg-primary-strong disabled:opacity-50"
+				>
+					{#if busy}<Loader2 class="size-4 animate-spin" aria-hidden="true" />{/if}
+					Ya, Simpan &amp; Kunci
+				</button>
+			</div>
+		</div>
+	</div>
+{/if}
 
 <!-- ALERT DIALOG KONFIRMASI UBAH MODE LABA -->
 {#if pendingProfitMode}
@@ -920,25 +1195,23 @@
 	</div>
 {/if}
 
-{#if menuRes.data}
-	<OpenStoreStockModal
-		open={openModal}
-		menus={menuRes.data.items}
-		addons={menuRes.data.addons}
-		{profitMode}
-		busy={togglingStore}
-		onClose={() => (openModal = false)}
-		onUseCurrentStock={async () => {
-			if (await setStoreMode('open')) {
-				openModal = false;
-				globalToast.success('Kedai sekarang buka dengan stok saat ini.');
-			}
-		}}
-		onGoToDailyStock={async () => {
-			if (await setStoreMode('open')) {
-				openModal = false;
-				await goto('/owner/products?tab=stock&edit=1');
-			}
-		}}
-	/>
-{/if}
+<OpenStoreStockModal
+	open={openModal}
+	menus={menuRes.data?.items ?? []}
+	addons={menuRes.data?.addons ?? []}
+	{profitMode}
+	busy={togglingStore}
+	onClose={() => (openModal = false)}
+	onUseCurrentStock={async () => {
+		if (await setStoreMode('open')) {
+			openModal = false;
+			globalToast.success('Kedai sekarang buka dengan stok saat ini.');
+		}
+	}}
+	onGoToDailyStock={async () => {
+		if (await setStoreMode('open')) {
+			openModal = false;
+			await goto('/owner/products?tab=stock&edit=1');
+		}
+	}}
+/>

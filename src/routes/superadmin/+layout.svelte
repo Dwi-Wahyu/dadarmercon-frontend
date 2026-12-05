@@ -9,19 +9,28 @@
 	let { children } = $props();
 	let mobileNav = $state(false);
 
+	let isLogin = $derived(page.url.pathname === '/superadmin/login');
+
 	$effect(() => {
+		if (isLogin) return;
 		const s = $authSession;
 		if (!s) {
-			goto('/owner/login');
+			goto('/superadmin/login');
 		} else if (s.role !== 'superadmin') {
 			goto('/owner/dashboard');
 		}
 	});
 
+	$effect(() => {
+		page.url.pathname;
+		mobileNav = false;
+	});
+
 	async function handleLogout() {
+		mobileNav = false;
 		await apiFetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
 		clearAuthSession();
-		await goto('/owner/login');
+		await goto('/superadmin/login');
 	}
 
 	const NAV = [
@@ -30,84 +39,135 @@
 	];
 </script>
 
-{#if $authSession && $authSession.role === 'superadmin'}
-	<div class="flex min-h-dvh flex-col bg-background md:flex-row">
-		<aside class="hidden w-60 shrink-0 flex-col border-r border-border bg-card md:flex">
-			<div class="flex h-16 items-center gap-2.5 border-b border-border px-4">
-				<Logo compact />
-				<div>
-					<p class="font-display text-sm font-bold">Superadmin</p>
-					<p class="text-[11px] font-bold uppercase tracking-wider text-primary">
-						Platform Billing
-					</p>
+{#if isLogin}
+	{@render children()}
+{:else if $authSession && $authSession.role === 'superadmin'}
+	<div class="flex min-h-dvh bg-background text-foreground">
+		<!-- Desktop: sidebar tetap -->
+		<aside class="sticky top-0 hidden h-dvh w-64 shrink-0 flex-col justify-between border-r border-border bg-card lg:flex">
+			<div>
+				<div class="flex items-center gap-3 px-5 py-5">
+					<Logo compact />
+					<div class="min-w-0">
+						<p class="font-display text-lg leading-tight font-bold text-foreground">Superadmin</p>
+						<p class="text-[11px] font-bold tracking-wider text-primary uppercase">
+							Platform Billing
+						</p>
+					</div>
 				</div>
-			</div>
 
-			<nav class="flex flex-1 flex-col gap-1 p-3">
-				{#each NAV as item}
-					{@const active = page.url.pathname.startsWith(item.href)}
-					{@const Icon = item.icon}
-					<a
-						href={item.href}
-						class="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm font-bold {active
-							? 'bg-primary text-on-primary'
-							: 'text-foreground hover:bg-primary/10'}"
-					>
-						<Icon class="size-4" />
-						<span>{item.label}</span>
-					</a>
-				{/each}
-			</nav>
+				<nav aria-label="Navigasi superadmin" class="flex flex-col gap-1 px-3">
+					{#each NAV as item (item.href)}
+						{@const active = page.url.pathname.startsWith(item.href)}
+						{@const Icon = item.icon}
+						<a
+							href={item.href}
+							aria-current={active ? 'page' : undefined}
+							class="flex min-h-11 items-center gap-3 rounded-xl px-3 text-left text-sm font-semibold transition-colors {active
+								? 'bg-primary text-on-primary'
+								: 'text-foreground hover:bg-primary/10'}"
+						>
+							<Icon class="size-5 shrink-0" aria-hidden="true" />
+							<span>{item.label}</span>
+						</a>
+					{/each}
+				</nav>
+			</div>
 
 			<div class="border-t border-border p-3">
 				<button
 					type="button"
 					onclick={handleLogout}
-					class="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm font-bold text-primary-strong hover:bg-primary/10"
+					class="flex min-h-11 w-full items-center gap-3 rounded-xl px-3 text-sm font-semibold text-muted-foreground transition-colors hover:bg-primary/10 hover:text-foreground"
 				>
-					<LogOut class="size-4" />
+					<LogOut class="size-5 shrink-0" aria-hidden="true" />
 					<span>Keluar</span>
 				</button>
 			</div>
 		</aside>
 
-		<header class="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-border bg-card px-4 md:hidden">
-			<div class="flex items-center gap-2">
-				<Logo compact />
-				<span class="font-display text-sm font-bold">Superadmin</span>
+		<!-- Mobile/tablet: header ringkas + konten -->
+		<div class="flex min-w-0 flex-1 flex-col">
+			<header class="sticky top-0 z-30 flex h-14 items-center gap-3 border-b border-border bg-card px-4 lg:hidden">
+				<button
+					type="button"
+					onclick={() => (mobileNav = true)}
+					aria-label="Buka menu"
+					class="grid size-11 place-items-center rounded-md border border-border bg-background"
+				>
+					<Menu class="size-5" aria-hidden="true" />
+				</button>
+				<p class="font-display text-base font-bold">Superadmin</p>
+				<span class="text-[11px] font-bold tracking-wider text-primary uppercase">Platform Billing</span>
+			</header>
+
+			<div class="flex min-w-0 flex-1 flex-col">
+				{@render children()}
 			</div>
-			<button type="button" onclick={() => (mobileNav = !mobileNav)}>
-				{#if mobileNav}<X class="size-5" />{:else}<Menu class="size-5" />{/if}
-			</button>
-		</header>
+		</div>
 
 		{#if mobileNav}
-			<div class="fixed inset-0 top-14 z-40 bg-black/40 md:hidden">
-				<nav class="flex flex-col gap-1 bg-card p-3 shadow-xl">
-					{#each NAV as item}
-						<a
-							href={item.href}
-							onclick={() => (mobileNav = false)}
-							class="rounded-xl px-3 py-2.5 text-sm font-bold {page.url.pathname.startsWith(item.href)
-								? 'bg-primary text-on-primary'
-								: 'text-foreground'}"
-						>
-							{item.label}
-						</a>
-					{/each}
+			<div
+				class="fixed inset-0 z-50 bg-foreground/50 lg:hidden"
+				role="dialog"
+				aria-modal="true"
+				tabindex="-1"
+				onclick={() => (mobileNav = false)}
+				onkeydown={(e) => e.key === 'Escape' && (mobileNav = false)}
+			>
+				<aside
+					class="relative flex h-full w-64 max-w-[85vw] flex-col justify-between bg-card"
+					role="presentation"
+					onclick={(e) => e.stopPropagation()}
+				>
 					<button
 						type="button"
-						onclick={handleLogout}
-						class="mt-2 rounded-xl border-t border-border px-3 py-2.5 text-left text-sm font-bold text-primary-strong"
+						onclick={() => (mobileNav = false)}
+						aria-label="Tutup menu"
+						class="absolute top-3 right-3 z-10 grid size-10 place-items-center rounded-md text-muted-foreground"
 					>
-						Keluar
+						<X class="size-5" aria-hidden="true" />
 					</button>
-				</nav>
+					<div>
+						<div class="flex items-center gap-3 px-5 py-5">
+							<Logo compact />
+							<div class="min-w-0">
+								<p class="font-display text-lg leading-tight font-bold text-foreground">Superadmin</p>
+								<p class="text-[11px] font-bold tracking-wider text-primary uppercase">
+									Platform Billing
+								</p>
+							</div>
+						</div>
+						<nav aria-label="Navigasi superadmin" class="flex flex-col gap-1 px-3">
+							{#each NAV as item (item.href)}
+								{@const active = page.url.pathname.startsWith(item.href)}
+								{@const Icon = item.icon}
+								<a
+									href={item.href}
+									aria-current={active ? 'page' : undefined}
+									onclick={() => (mobileNav = false)}
+									class="flex min-h-11 items-center gap-3 rounded-xl px-3 text-left text-sm font-semibold transition-colors {active
+										? 'bg-primary text-on-primary'
+										: 'text-foreground hover:bg-primary/10'}"
+								>
+									<Icon class="size-5 shrink-0" aria-hidden="true" />
+									<span>{item.label}</span>
+								</a>
+							{/each}
+						</nav>
+					</div>
+					<div class="border-t border-border p-3">
+						<button
+							type="button"
+							onclick={handleLogout}
+							class="flex min-h-11 w-full items-center gap-3 rounded-xl px-3 text-sm font-semibold text-muted-foreground transition-colors hover:bg-primary/10 hover:text-foreground"
+						>
+							<LogOut class="size-5 shrink-0" aria-hidden="true" />
+							<span>Keluar</span>
+						</button>
+					</div>
+				</aside>
 			</div>
 		{/if}
-
-		<div class="flex min-w-0 flex-1 flex-col">
-			{@render children()}
-		</div>
 	</div>
 {/if}

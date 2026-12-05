@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { invalidate } from '$app/navigation';
-	import { ImageOff, Loader2, Scale, X } from 'lucide-svelte';
+	import { ImageOff, Loader2, Scale, Search, X } from 'lucide-svelte';
 	import Skeleton from '$lib/components/Skeleton.svelte';
 	import { createAsyncResource } from '$lib/async.svelte';
 	import { apiFetch, ApiError } from '$lib/api';
@@ -48,6 +48,7 @@
 
 	let tab = $state<Tab>('open');
 	let typeFilter = $state<TypeFilter>('all');
+	let query = $state('');
 	let selectedId = $state<string | null>(null);
 
 	// Drawer state
@@ -204,7 +205,12 @@
 					t + (d.status === 'resolved' || d.status === 'approved' ? d.refund_amount_cents || 0 : 0),
 				0
 			)}
-			{@const byType = items.filter((d) => typeFilter === 'all' || d.type === typeFilter)}
+			{@const q = query.trim().toLowerCase()}
+			{@const byType = items.filter(
+				(d) =>
+					(typeFilter === 'all' || d.type === typeFilter) &&
+					(!q || d.order_ref.toLowerCase().includes(q) || d.customer_name.toLowerCase().includes(q))
+			)}
 			{@const list = byType.filter((d) => inTab(d, tab)).sort((a, b) => b.updated_at - a.updated_at)}
 			{@const selected = items.find((d) => d.id === selectedId) ?? null}
 
@@ -266,6 +272,20 @@
 						</button>
 					{/each}
 				</div>
+			</div>
+
+			<div class="relative">
+				<Search
+					class="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
+					aria-hidden="true"
+				/>
+				<input
+					type="search"
+					aria-label="Cari kode order atau nama"
+					bind:value={query}
+					placeholder="Cari kode order (mis. DM-6571) atau nama..."
+					class="h-9 w-full rounded-lg border border-border bg-card pr-3 pl-9 text-sm focus:border-primary focus:outline-none sm:max-w-md"
+				/>
 			</div>
 
 			{#if list.length === 0}

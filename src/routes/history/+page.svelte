@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { goto, invalidate } from '$app/navigation';
-	import { ArrowLeft, ChevronRight, History, Loader2, RotateCcw, Search, Trash2, UserRound } from 'lucide-svelte';
+	import { ArrowLeft, ChevronRight, Loader2, ReceiptText, RotateCcw, Search, Trash2, UserRound } from 'lucide-svelte';
 	import Skeleton from '$lib/components/Skeleton.svelte';
 	import StatusPill from '$lib/components/StatusPill.svelte';
 	import { apiFetch, ApiError } from '$lib/api';
@@ -14,9 +14,16 @@
 		upsertGuestOrder
 	} from '$lib/stores';
 	import { wsClient } from '$lib/ws';
-	import type { MenuResponse, Order } from '$lib/types';
+	import type { MenuResponse, Order, PaymentStatus } from '$lib/types';
 
 	let { data } = $props();
+
+	const PAYMENT_META: Record<PaymentStatus, { label: string; tone: string }> = {
+		unpaid: { label: 'Belum bayar', tone: 'bg-muted text-muted-foreground' },
+		claimed: { label: 'Cek bukti', tone: 'bg-waiting-soft text-waiting' },
+		paid: { label: 'Lunas', tone: 'bg-done-soft text-done' },
+		rejected: { label: 'Bukti ditolak', tone: 'bg-primary/10 text-primary-strong' }
+	};
 
 	let trackCode = $state('');
 	let trackError = $state('');
@@ -43,6 +50,19 @@
 		};
 	});
 
+	function isAwaitingProof(ord: Order): boolean {
+		return (
+			ord.status === 'waiting' &&
+			(ord.payment_status === 'unpaid' || ord.payment_status === 'rejected')
+		);
+	}
+
+	function lineSummary(ord: Order): string {
+		return ord.lines
+			.map((l) => `${l.qty}× ${l.name}${l.addons.length ? ` (+ ${l.addons.map((a) => a.name).join(', ')})` : ''}`)
+			.join(', ');
+	}
+
 	async function handleLookup(e: Event) {
 		e.preventDefault();
 		trackError = '';
@@ -55,10 +75,7 @@
 		try {
 			const ord = await apiFetch<Order>(`/api/orders/lookup?ref=${encodeURIComponent(q)}`);
 			upsertGuestOrder(ord);
-			const nextPath =
-				ord.payment_status === 'unpaid' || ord.payment_status === 'rejected'
-					? `/pay/${ord.id}`
-					: `/order/${ord.id}`;
+			const nextPath = isAwaitingProof(ord) ? `/pay/${ord.id}` : `/order/${ord.id}`;
 			await goto(nextPath);
 		} catch (err) {
 			trackError =
@@ -87,23 +104,23 @@
 </script>
 
 <div class="mx-auto flex min-h-dvh w-full max-w-md flex-col overflow-x-clip bg-background shadow-[0_0_0_1px_var(--color-border)]">
-	<header class="sticky top-0 z-20 flex h-16 items-center gap-2 border-b border-border/70 bg-background/95 px-3 backdrop-blur">
+	<header class="sticky top-0 z-20 flex h-16 items-center gap-2 border-b border-border/70 bg-background/90 px-3 backdrop-blur">
 		<a
 			href="/"
-			class="grid size-11 place-items-center rounded-xl hover:bg-primary/10"
-			aria-label="Kembali ke beranda"
+			class="inline-flex size-11 items-center justify-center rounded-xl font-semibold text-foreground transition-colors duration-150 hover:bg-primary/10"
+			aria-label="Kembali"
 		>
-			<ArrowLeft class="size-5" />
+			<ArrowLeft class="size-5" aria-hidden="true" />
 		</a>
-		<h1 class="flex-1 font-display text-xl font-semibold">Riwayat Pesanan</h1>
+		<h1 class="flex-1 truncate font-display text-xl font-semibold">Riwayat Pesanan</h1>
 	</header>
 
-	<main class="flex flex-1 flex-col gap-4 px-4 py-5">
-		<div class="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-border bg-card px-3.5 py-2.5 text-xs">
-			<p class="flex items-center gap-2 text-muted-foreground">
-				<UserRound class="size-4 shrink-0 text-primary" />
+	<main class="flex-1 px-4 pt-4 pb-10">
+		<div class="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+			<p class="flex items-center gap-2">
+				<UserRound class="size-4 shrink-0" aria-hidden="true" />
 				<span>
-					Mode tamu · Tersimpan di perangkat ini
+					Mode tamu · Riwayat tersimpan di perangkat ini
 					{#if $draftOrder.customerName}
 						· <strong class="text-foreground">{$draftOrder.customerName}</strong>
 					{/if}
@@ -125,7 +142,7 @@
 						<button
 							type="button"
 							onclick={() => (confirmReset = false)}
-							class="rounded-lg border border-border px-2.5 py-1 text-[11px] font-bold"
+							class="rounded-lg border border-border bg-card px-2.5 py-1 text-[11px] font-bold text-foreground"
 						>
 							Batal
 						</button>
@@ -136,7 +153,7 @@
 						onclick={() => (confirmReset = true)}
 						class="inline-flex items-center gap-1 font-bold text-muted-foreground hover:text-primary-strong"
 					>
-						<Trash2 class="size-3.5" />
+						<Trash2 class="size-3.5" aria-hidden="true" />
 						Reset Perangkat
 					</button>
 				{/if}
@@ -146,35 +163,36 @@
 		<!-- Track by Code Form -->
 		<form
 			onsubmit={handleLookup}
-			class="rounded-2xl border border-border bg-card p-4 shadow-sm"
+			class="mt-4 rounded-2xl bg-card p-4 shadow-[0_2px_0_0_var(--color-border)]"
 		>
 			<label for="track-code" class="text-sm font-bold">
-				Pesananmu tidak muncul? Lacak dengan Kode Order
+				Pesananmu tidak muncul?
 			</label>
 			<div class="mt-2 flex gap-2">
 				<input
 					id="track-code"
 					bind:value={trackCode}
 					oninput={() => (trackError = '')}
-					placeholder="Contoh: DM-4928"
+					placeholder="Masukkan kode order (contoh: DM-4928)"
 					autocapitalize="characters"
-					class="min-h-11 min-w-0 flex-1 rounded-xl border-2 border-border bg-background px-3 text-sm uppercase focus:border-primary focus:outline-none"
+					aria-invalid={Boolean(trackError)}
+					class="min-h-11 min-w-0 flex-1 rounded-xl border-2 border-border bg-background px-3 text-sm uppercase outline-none focus:border-primary aria-[invalid=true]:border-[#DC2626]"
 				/>
 				<button
 					type="submit"
 					disabled={tracking}
-					class="inline-flex min-h-11 items-center gap-2 rounded-xl bg-foreground px-4 text-sm font-bold text-white hover:bg-foreground/90 disabled:opacity-60"
+					class="inline-flex min-h-11 items-center gap-2 rounded-xl bg-foreground px-4 text-sm font-bold text-white disabled:opacity-60"
 				>
 					{#if tracking}
-						<Loader2 class="size-4 animate-spin" />
+						<Loader2 class="size-4 animate-spin" aria-hidden="true" />
 					{:else}
-						<Search class="size-4" />
+						<Search class="size-4" aria-hidden="true" />
 					{/if}
 					<span>Lacak</span>
 				</button>
 			</div>
 			{#if trackError}
-				<p class="mt-2 text-xs font-bold text-primary-strong" role="alert">
+				<p class="mt-2 text-xs font-semibold text-primary" role="alert">
 					{trackError}
 				</p>
 			{/if}
@@ -183,10 +201,12 @@
 					<a
 						href={waHref(cfg.wa_number, `Halo ${cfg.store_name}, saya lupa kode order saya. Saya melampirkan bukti bayar QRIS.`)}
 						target="_blank"
-						rel="noreferrer"
-						class="mt-2 inline-block text-xs text-muted-foreground"
+						rel="noopener noreferrer"
+						class="mt-1 block py-3 text-xs text-balance text-muted-foreground"
 					>
-						Lupa kode order? <span class="font-bold text-primary underline">Hubungi kasir via WhatsApp</span> dengan melampirkan bukti bayar QRIS.
+						Lupa kode order?
+						<span class="font-bold text-primary underline">Hubungi kasir via WhatsApp</span>
+						dengan melampirkan bukti bayar QRIS.
 					</a>
 				{/if}
 			{/await}
@@ -194,111 +214,109 @@
 
 		{#await data.orders}
 			{#if $historyGuestOrders.length > 0}
-				<div class="flex flex-col gap-3">
-					{#each $historyGuestOrders as ord}
-						<div class="overflow-hidden rounded-2xl border border-border bg-card shadow-sm">
+				<ul class="mt-4 grid gap-3">
+					{#each $historyGuestOrders as ord (ord.id)}
+						{@const awaiting = isAwaitingProof(ord)}
+						<li class="overflow-hidden rounded-2xl bg-card shadow-[0_2px_0_0_var(--color-border)]">
 							<a
-								href={ord.payment_status === 'unpaid' || ord.payment_status === 'rejected'
-									? `/pay/${ord.id}`
-									: `/order/${ord.id}`}
-								class="flex items-start justify-between gap-3 p-4 transition hover:bg-background/50"
+								href={awaiting ? `/pay/${ord.id}` : `/order/${ord.id}`}
+								class="flex w-full items-start gap-3 p-4 text-left transition-colors hover:bg-background/60"
+								aria-label="Lihat pesanan nomor {queueLabel(ord.queue_number)}"
 							>
-								<div class="min-w-0 flex-1">
-									<div class="flex items-center justify-between gap-2">
-										<div class="flex items-center gap-2">
-											<span class="inline-flex shrink-0 items-center whitespace-nowrap rounded-lg bg-primary/10 px-2.5 py-0.5 font-display text-sm font-bold text-primary">
-												#{queueLabel(ord.queue_number)}
+								<span class="grid size-12 shrink-0 place-items-center rounded-xl bg-foreground font-display text-sm font-bold text-white tabular-nums">
+									#{queueLabel(ord.queue_number)}
+								</span>
+								<span class="min-w-0 flex-1">
+									<span class="flex flex-wrap items-center justify-between gap-2">
+										<span class="text-sm text-muted-foreground">{dateTimeOf(ord.created_at)}</span>
+										{#if awaiting}
+											<span class="rounded-full px-3 py-1 text-xs font-bold {PAYMENT_META[ord.payment_status].tone}">
+												{PAYMENT_META[ord.payment_status].label}
 											</span>
-											<span class="font-mono text-xs font-bold text-muted-foreground">{ord.ref}</span>
-										</div>
-										<StatusPill status={ord.status} />
-									</div>
-									<p class="mt-2 truncate text-sm font-semibold text-foreground">
-										{ord.lines.map((l) => `${l.qty}× ${l.name}`).join(', ')}
-									</p>
-									<div class="mt-1.5 flex items-center justify-between text-xs text-muted-foreground">
-										<span>{dateTimeOf(ord.created_at)}</span>
-										<span class="font-display text-base font-bold text-primary-strong tabular-nums">
-											{rupiah(ord.total_cents)}
-										</span>
-									</div>
-								</div>
-								<ChevronRight class="mt-3 size-5 shrink-0 text-muted-foreground" />
+										{:else}
+											<StatusPill status={ord.status} />
+										{/if}
+									</span>
+									<span class="mt-1 block truncate font-semibold">{lineSummary(ord)}</span>
+									<span class="mt-0.5 block font-display text-lg font-bold tabular-nums">
+										{rupiah(ord.total_cents)}
+									</span>
+								</span>
+								<ChevronRight class="mt-3 size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
 							</a>
-						</div>
+						</li>
 					{/each}
-				</div>
+				</ul>
 			{:else}
-				<Skeleton variant="card" count={3} />
+				<div class="mt-4">
+					<Skeleton variant="card" count={3} />
+				</div>
 			{/if}
 		{:then orders}
 			{@const list = $historyGuestOrders.length > 0 ? $historyGuestOrders : orders}
 			{#if list.length === 0}
-				<div class="flex flex-col items-center rounded-3xl border border-border bg-card p-8 text-center shadow-sm">
-					<span class="grid size-14 place-items-center rounded-2xl bg-primary/10 text-primary">
-						<History class="size-7" />
+				<div class="pt-12 text-center">
+					<span class="mx-auto grid size-20 place-items-center rounded-3xl bg-primary/10 text-primary">
+						<ReceiptText class="size-9" aria-hidden="true" />
 					</span>
-					<h2 class="mt-3 font-display text-lg font-bold">Belum ada riwayat pesanan di perangkat ini</h2>
-					<p class="mt-1 text-sm text-muted-foreground">
-						Pesanan yang kamu buat akan muncul di sini.
+					<p class="mt-4 font-display text-2xl font-semibold">
+						Belum ada riwayat pesanan di perangkat ini.
 					</p>
+					<p class="mt-1 text-muted-foreground">Pesanan yang kamu buat akan muncul di sini.</p>
 					<a
 						href="/menu"
-						class="mt-5 inline-flex min-h-11 items-center justify-center rounded-2xl bg-primary px-5 font-display text-sm font-semibold text-on-primary"
+						class="mt-6 inline-flex min-h-12 items-center justify-center gap-2 rounded-xl bg-primary px-5 font-display text-lg font-semibold text-on-primary shadow-[0_4px_0_0_var(--color-primary-strong)] transition-[transform,box-shadow,background-color] duration-150 hover:bg-primary-strong active:translate-y-[3px]"
 					>
 						Pesan Sekarang
 					</a>
 				</div>
 			{:else}
-				<div class="flex flex-col gap-3">
-					{#each list as ord}
-						<div class="overflow-hidden rounded-2xl border border-border bg-card shadow-sm">
+				<ul class="mt-4 grid gap-3">
+					{#each list as ord (ord.id)}
+						{@const awaiting = isAwaitingProof(ord)}
+						<li class="overflow-hidden rounded-2xl bg-card shadow-[0_2px_0_0_var(--color-border)]">
 							<a
-								href={ord.payment_status === 'unpaid' || ord.payment_status === 'rejected'
-									? `/pay/${ord.id}`
-									: `/order/${ord.id}`}
-								class="flex items-start justify-between gap-3 p-4 transition hover:bg-background/50"
+								href={awaiting ? `/pay/${ord.id}` : `/order/${ord.id}`}
+								class="flex w-full items-start gap-3 p-4 text-left transition-colors hover:bg-background/60"
+								aria-label="Lihat pesanan nomor {queueLabel(ord.queue_number)}"
 							>
-								<div class="min-w-0 flex-1">
-									<div class="flex items-center justify-between gap-2">
-										<div class="flex items-center gap-2">
-											<span class="inline-flex shrink-0 items-center whitespace-nowrap rounded-lg bg-primary/10 px-2.5 py-0.5 font-display text-sm font-bold text-primary">
-												#{queueLabel(ord.queue_number)}
+								<span class="grid size-12 shrink-0 place-items-center rounded-xl bg-foreground font-display text-sm font-bold text-white tabular-nums">
+									#{queueLabel(ord.queue_number)}
+								</span>
+								<span class="min-w-0 flex-1">
+									<span class="flex flex-wrap items-center justify-between gap-2">
+										<span class="text-sm text-muted-foreground">{dateTimeOf(ord.created_at)}</span>
+										{#if awaiting}
+											<span class="rounded-full px-3 py-1 text-xs font-bold {PAYMENT_META[ord.payment_status].tone}">
+												{PAYMENT_META[ord.payment_status].label}
 											</span>
-											<span class="font-mono text-xs font-bold text-muted-foreground">{ord.ref}</span>
-										</div>
-										<StatusPill status={ord.status} />
-									</div>
-
-									<p class="mt-2 truncate text-sm font-semibold text-foreground">
-										{ord.lines.map((l) => `${l.qty}× ${l.name}`).join(', ')}
-									</p>
-
-									<div class="mt-1.5 flex items-center justify-between text-xs text-muted-foreground">
-										<span>{dateTimeOf(ord.created_at)}</span>
-										<span class="font-display text-base font-bold text-primary-strong tabular-nums">
-											{rupiah(ord.total_cents)}
-										</span>
-									</div>
-								</div>
-								<ChevronRight class="mt-3 size-5 shrink-0 text-muted-foreground" />
+										{:else}
+											<StatusPill status={ord.status} />
+										{/if}
+									</span>
+									<span class="mt-1 block truncate font-semibold">{lineSummary(ord)}</span>
+									<span class="mt-0.5 block font-display text-lg font-bold tabular-nums">
+										{rupiah(ord.total_cents)}
+									</span>
+								</span>
+								<ChevronRight class="mt-3 size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
 							</a>
-							<div class="border-t border-border/70 px-4 py-2">
+							<div class="border-t border-border/70 px-2 py-1">
 								<button
 									type="button"
 									onclick={() => handleReorder(ord, data.menu)}
-									class="inline-flex items-center gap-1.5 text-xs font-bold text-primary hover:underline"
+									class="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-3 text-sm font-semibold text-primary transition-colors duration-150 hover:bg-primary/10"
 								>
-									<RotateCcw class="size-3.5" />
-									Pesan Lagi
+									<RotateCcw class="size-4" aria-hidden="true" />
+									Pesan lagi
 								</button>
 							</div>
-						</div>
+						</li>
 					{/each}
-				</div>
+				</ul>
 			{/if}
 		{:catch err}
-			<div class="rounded-2xl border border-primary/30 bg-card p-4 text-sm text-primary-strong">
+			<div class="mt-4 rounded-2xl border border-primary/30 bg-card p-4 text-sm text-primary-strong">
 				Gagal memuat riwayat: {err instanceof Error ? err.message : 'Terjadi kesalahan'}
 			</div>
 		{/await}

@@ -43,8 +43,14 @@
 	let submitting = $state(false);
 	let errorMsg = $state('');
 	let fieldErrors = $state<{ name?: string; table?: string }>({});
+	let nameInvalid = $state(false);
 	let pickerOpen = $state(false);
 	let rotateAlert = $state(false);
+
+	const sanitizeName = (v: string) => v.replace(/[^a-zA-Z\s]/g, '');
+	const isValidName = (v: string) => /^[a-zA-Z\s]+$/.test(v) && v.trim().length > 0;
+	const NAME_INVALID_MSG =
+		'Nama hanya boleh berisi huruf dan spasi (tidak boleh angka, simbol, atau emoji/stiker).';
 
 	let complete = $derived(
 		Boolean($draftOrder.customerName.trim()) &&
@@ -113,6 +119,8 @@
 			const check = validateLinesStock($cartLines, menuData.items, menuData.addons);
 			if (!check.valid) return;
 		}
+		const badName = Boolean($draftOrder.customerName.trim()) && !isValidName($draftOrder.customerName);
+		nameInvalid = badName;
 		if (!$draftOrder.customerName.trim()) {
 			nextErrors.name = 'Nama pemesan wajib diisi agar pesanan tidak tertukar.';
 		}
@@ -120,8 +128,8 @@
 			nextErrors.table = 'Pilih nomor meja terlebih dahulu atau ganti ke metode Pick Up.';
 		}
 		fieldErrors = nextErrors;
-		if (nextErrors.name || nextErrors.table) {
-			document.getElementById(nextErrors.name ? 'nama' : 'meja')?.focus();
+		if (nextErrors.name || nextErrors.table || badName) {
+			document.getElementById(nextErrors.name || badName ? 'nama' : 'meja')?.focus();
 			return;
 		}
 
@@ -316,15 +324,40 @@
 							id="nama"
 							type="text"
 							autocomplete="given-name"
-							bind:value={$draftOrder.customerName}
-							oninput={() => {
+							value={$draftOrder.customerName}
+							oninput={(e) => {
+								const raw = e.currentTarget.value;
+								const clean = sanitizeName(raw);
+								nameInvalid = clean !== raw;
+								if (clean !== raw) e.currentTarget.value = clean;
+								draftOrder.update((d) => ({ ...d, customerName: clean }));
+								if (fieldErrors.name) fieldErrors = { ...fieldErrors, name: undefined };
+							}}
+							onpaste={(e) => {
+								e.preventDefault();
+								const el = e.currentTarget;
+								const raw = e.clipboardData?.getData('text') ?? '';
+								const clean = sanitizeName(raw);
+								const start = el.selectionStart ?? el.value.length;
+								const end = el.selectionEnd ?? start;
+								const nextVal = el.value.slice(0, start) + clean + el.value.slice(end);
+								nameInvalid = clean !== raw;
+								draftOrder.update((d) => ({ ...d, customerName: nextVal }));
 								if (fieldErrors.name) fieldErrors = { ...fieldErrors, name: undefined };
 							}}
 							placeholder="Masukkan nama panggilanmu"
-							aria-invalid={Boolean(fieldErrors.name)}
-							aria-describedby="nama-msg"
-							class="min-h-12 w-full rounded-xl border-2 border-border bg-card px-4 text-base text-foreground placeholder:text-muted-foreground transition-colors duration-150 focus:border-primary focus:outline-none aria-[invalid=true]:border-[#DC2626]"
+							aria-invalid={Boolean(fieldErrors.name) || nameInvalid}
+							aria-describedby={nameInvalid ? 'nama-invalid' : 'nama-msg'}
+							class="min-h-12 w-full rounded-xl border-2 border-border bg-card px-4 text-base text-foreground placeholder:text-muted-foreground transition-colors duration-150 focus:border-primary focus:outline-none aria-[invalid=true]:border-[#DC2626] {nameInvalid
+								? 'border-rose-500!'
+								: ''}"
 						/>
+						{#if nameInvalid}
+							<p id="nama-invalid" role="alert" class="flex items-center gap-1.5 text-xs font-semibold text-rose-600">
+								<AlertCircle class="size-3.5 shrink-0" aria-hidden="true" />
+								{NAME_INVALID_MSG}
+							</p>
+						{/if}
 						{#if fieldErrors.name}
 							<p id="nama-msg" class="text-xs font-semibold text-primary" role="alert">
 								{fieldErrors.name}
@@ -428,20 +461,20 @@
 				<!-- Ringkasan -->
 				<section
 					aria-label="Ringkasan"
-					class="rounded-2xl bg-card p-4 shadow-[0_2px_0_0_var(--color-border)]"
+					class="space-y-2 rounded-xl border border-border bg-card p-4"
 				>
 					<div class="flex justify-between text-muted-foreground">
-						<span>Subtotal ({$cartCount} item)</span>
+						<span>Subtotal Pesanan ({$cartCount} item)</span>
 						<span class="tabular-nums">{rupiah($cartTotalCents)}</span>
 					</div>
-					<div class="mt-1 flex justify-between text-muted-foreground">
-						<span>Biaya layanan</span>
+					<div class="flex justify-between text-muted-foreground">
+						<span>Biaya Layanan</span>
 						<span>Gratis</span>
 					</div>
 					<div
-						class="mt-3 flex justify-between border-t-2 border-dashed border-border pt-3 font-display text-xl font-bold"
+						class="flex justify-between border-t border-border pt-2.5 text-base font-semibold"
 					>
-						<span>Total</span>
+						<span>Total Pembayaran</span>
 						<span class="tabular-nums">{rupiah($cartTotalCents)}</span>
 					</div>
 				</section>

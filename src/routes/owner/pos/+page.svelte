@@ -52,6 +52,7 @@
 	let search = $state('');
 	let lines = $state<PosLine[]>([]);
 	let customerName = $state('');
+	let nameError = $state(false);
 	let note = $state('');
 	let noteOpen = $state(false);
 
@@ -144,6 +145,7 @@
 	function resetOrderForm() {
 		lines = [];
 		customerName = '';
+		nameError = false;
 		note = '';
 		noteOpen = false;
 		cashDigits = '';
@@ -273,10 +275,24 @@
 			<input
 				id="pos-nama"
 				aria-label="Nama pemesan (opsional)"
-				bind:value={customerName}
+				value={customerName}
+				oninput={(e) => {
+					const raw = e.currentTarget.value;
+					const clean = raw.replace(/[^a-zA-Z\s]/g, '');
+					nameError = clean !== raw;
+					if (clean !== raw) e.currentTarget.value = clean;
+					customerName = clean;
+				}}
+				aria-invalid={nameError}
+				aria-describedby={nameError ? 'pos-nama-error' : undefined}
 				placeholder="Nama pemesan (opsional)"
 				class="h-11 w-full rounded-md border-2 border-border bg-card px-4 text-base text-foreground transition-colors placeholder:text-muted-foreground focus:border-primary focus:outline-none"
 			/>
+			{#if nameError}
+				<p id="pos-nama-error" role="alert" class="mt-1 text-xs text-rose-600">
+					Nama hanya boleh berisi huruf dan spasi (tanpa angka, simbol, atau emoji).
+				</p>
+			{/if}
 		</div>
 
 		<!-- Daftar Item -->

@@ -12,7 +12,7 @@
 	import OpenStoreStockModal from '$lib/components/OpenStoreStockModal.svelte';
 	import Skeleton from '$lib/components/Skeleton.svelte';
 	import { createAsyncResource } from '$lib/async.svelte';
-	import { apiFetch } from '$lib/api';
+	import { apiFetch, ApiError } from '$lib/api';
 	import { getStoreOpenStatus, rupiah, timeOf } from '$lib/format';
 	import { toast } from '$lib/toast.svelte';
 	import { wsClient } from '$lib/ws';
@@ -27,9 +27,11 @@
 	const adminCfgRes = createAsyncResource(() => data.adminConfig);
 	const menuRes = createAsyncResource(() => data.menu);
 
+	let nowMs = $state(Date.now());
 	let showRevenue = $state(true);
 	let showProfit = $state(true);
 	let activeBucketIdx = $state<number | null>(null);
+	let chartWrapEl: HTMLDivElement | undefined = $state();
 	let chartWrapWidth = $state(640);
 	let openModal = $state(false);
 	let togglingStore = $state(false);
@@ -41,14 +43,23 @@
 	];
 
 	onMount(() => {
+		const tick = window.setInterval(() => {
+			nowMs = Date.now();
+		}, 30_000);
 		const unsub = wsClient.subscribe((msg) => {
 			if (['order.created', 'order.status_changed', 'payment.verified'].includes(msg.event)) {
+				nowMs = Date.now();
 				invalidate('app:analytics');
 			} else if (msg.event === 'store.config_updated') {
 				invalidate('app:admin-config');
+			} else if (msg.event === 'stock.updated') {
+				invalidate('app:menu');
 			}
 		});
-		return () => unsub();
+		return () => {
+			window.clearInterval(tick);
+			unsub();
+		};
 	});
 
 	function showToast(msg: string) {
@@ -56,7 +67,7 @@
 	}
 
 	function deltaPct(cur: number, prev: number | null): number | null {
-		if (prev === null || prev === 0) return null;
+		if (prev === null || prev <= 0) return null;
 		return Math.round(((cur - prev) / prev) * 100);
 	}
 
@@ -64,12 +75,16 @@
 		if (n === 0) return 'Rp0';
 		const abs = Math.abs(n);
 		const sign = n < 0 ? '-' : '';
-		if (abs >= 1_000_000) return `${sign}Rp${(abs / 1_000_000).toFixed(1).replace(/\.0$/, '')}jt`;
+		if (abs >= 1_000_000) {
+			const jt = abs / 1_000_000;
+			return `${sign}Rp${jt % 1 === 0 ? jt.toFixed(0) : jt.toFixed(1).replace('.', ',')}jt`;
+		}
 		if (abs >= 1_000) return `${sign}Rp${Math.round(abs / 1_000)}rb`;
 		return `${sign}Rp${abs}`;
 	}
 
-	async function setStoreMode(mode: 'open' | 'closed') {
+	async function setStoreMode(mode: 'open' | 'closed'): Promise<boolean> {
+		if (togglingStore) return false;
 		togglingStore = true;
 		try {
 			await apiFetch('/api/config', {
@@ -77,7 +92,11 @@
 				auth: true,
 				body: JSON.stringify({ open_mode: mode })
 			});
-			await invalidate('app:admin-config');
+			await Promise.all([invalidate('app:admin-config'), invalidate('app:config')]);
+			return true;
+		} catch (err) {
+			toast.error(err instanceof ApiError ? err.message : 'Gagal mengubah status kedai.');
+			return false;
 		} finally {
 			togglingStore = false;
 		}
@@ -134,9 +153,14 @@
 			<div class="flex flex-wrap items-center gap-2">
 				{#if adminCfgRes.data}
 					{@const cfg = adminCfgRes.data}
-					{@const storeStatus = getStoreOpenStatus(cfg.business_hours, cfg.open_mode, cfg.closed_note)}
+					{@const storeStatus = getStoreOpenStatus(cfg.business_hours, cfg.open_mode, cfg.closed_note, new Date(nowMs))}
 					<div class="inline-flex h-10 items-center gap-3 rounded-lg border border-border bg-card pr-2 pl-3">
-						<span class="size-2.5 shrink-0 rounded-full {storeStatus.open ? 'bg-done' : 'bg-primary'}"></span>
+						<span
+							class="size-2.5 shrink-0 rounded-full transition-colors duration-150 {storeStatus.open
+								? 'bg-done'
+								: 'bg-primary/50'}"
+							aria-hidden="true"
+						></span>
 						<span class="font-display text-sm font-bold">
 							{storeStatus.open ? 'Kedai Buka' : 'Kedai Tutup'}
 						</span>
@@ -145,15 +169,19 @@
 							role="switch"
 							disabled={togglingStore}
 							aria-checked={storeStatus.open}
-							aria-label="Ubah status kedai"
-							onclick={() => {
+							aria-label="Ubah status kedai menjadi {storeStatus.open ? 'Tutup' : 'Buka'}"
+							onclick={async (e) => {
+								e.stopPropagation();
+								if (togglingStore) return;
 								if (storeStatus.open) {
-									setStoreMode('closed').then(() => showToast('Kedai ditutup sementara.'));
+									if (await setStoreMode('closed')) {
+										showToast('Kedai ditutup sementara.');
+									}
 								} else {
 									openModal = true;
 								}
 							}}
-							class="grid h-11 place-items-center px-1"
+							class="grid h-11 min-w-11 place-items-center px-1"
 						>
 							{#if togglingStore}
 								<Loader2 class="size-4 animate-spin text-muted-foreground" aria-hidden="true" />
@@ -162,6 +190,7 @@
 									class="relative inline-flex h-6 w-11 items-center rounded-full p-0.5 transition-colors duration-150 {storeStatus.open
 										? 'bg-done'
 										: 'bg-muted-foreground/45'}"
+									aria-hidden="true"
 								>
 									<span
 										class="size-5 rounded-full bg-white shadow transition-transform duration-150 {storeStatus.open
@@ -238,7 +267,7 @@
 							class="size-2 rounded-full bg-done motion-safe:animate-pulse"
 							aria-hidden="true"
 						></span>
-						Diperbarui {timeOf(Date.now())}
+						Diperbarui {timeOf(nowMs)}
 					</span>
 					<span aria-hidden="true">·</span>
 					<span>
@@ -380,6 +409,15 @@
 				<!-- BAWAH: 1 kolom di mobile, 2 kolom di tablet/desktop -->
 				{@const geo = buildChartGeometry(stats.buckets, chartWrapWidth)}
 				{@const activeBucket = activeBucketIdx !== null ? stats.buckets[activeBucketIdx] : null}
+				{@const svgW = Math.max(320, chartWrapWidth)}
+				{@const tipLeft =
+					activeBucketIdx !== null
+						? Math.min(Math.max(geo.x(activeBucketIdx), 90), Math.max(90, svgW - 90))
+						: 0}
+				{@const tipZero =
+					activeBucket &&
+					(activeBucket.revenue_cents ?? 0) === 0 &&
+					activeBucket.transactions === 0}
 				<div class="grid grid-cols-1 gap-3 @2xl:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)] @3xl:gap-4">
 					<section
 						aria-labelledby="chart-heading"
@@ -390,15 +428,7 @@
 								<h2 id="chart-heading" class="text-base font-bold @3xl:text-lg">
 									Omzet vs Profit Bersih
 								</h2>
-								{#if activeBucket}
-									<p class="text-xs font-bold text-primary tabular-nums">
-										{activeBucket.full_label}: Omzet {rupiah(activeBucket.revenue_cents ?? 0)}
-										{#if activeBucket.profit_cents !== null}
-											· Profit {rupiah(activeBucket.profit_cents)}
-										{/if}
-										({activeBucket.transactions} transaksi)
-									</p>
-								{:else if data.period === 'today' && stats.profit_mode === 'DAILY_PURCHASE'}
+								{#if data.period === 'today' && stats.profit_mode === 'DAILY_PURCHASE'}
 									<p class="text-xs font-semibold text-muted-foreground">
 										Mode Belanja Harian: laba dihitung per hari (lihat ringkasan KPI di atas atau filter 7 Hari / Bulan Ini).
 									</p>
@@ -436,15 +466,47 @@
 							</div>
 						</div>
 
-						<div class="mt-3 w-full overflow-x-auto" bind:clientWidth={chartWrapWidth}>
-							<svg width={Math.max(320, chartWrapWidth)} height={geo.H} class="select-none">
+						<div
+							bind:this={chartWrapEl}
+							bind:clientWidth={chartWrapWidth}
+							class="relative mt-3 w-full overflow-x-auto select-none"
+							style="height: {geo.H}px"
+						>
+							<svg
+								width={svgW}
+								height={geo.H}
+								role="img"
+								aria-label="Grafik garis omzet dan profit bersih"
+								class="touch-pan-y"
+								onpointermove={(e) => {
+									const rect = chartWrapEl?.getBoundingClientRect();
+									if (!rect || stats.buckets.length === 0) return;
+									const rel = e.clientX - rect.left - geo.PAD.left;
+									const idx = Math.round((rel / (geo.plotW || 1)) * (stats.buckets.length - 1));
+									const i = Math.min(stats.buckets.length - 1, Math.max(0, idx));
+									const b = stats.buckets[i];
+									activeBucketIdx = b.revenue_cents === null && b.profit_cents === null ? null : i;
+								}}
+								onpointerdown={(e) => {
+									const rect = chartWrapEl?.getBoundingClientRect();
+									if (!rect || stats.buckets.length === 0) return;
+									const rel = e.clientX - rect.left - geo.PAD.left;
+									const idx = Math.round((rel / (geo.plotW || 1)) * (stats.buckets.length - 1));
+									const i = Math.min(stats.buckets.length - 1, Math.max(0, idx));
+									const b = stats.buckets[i];
+									activeBucketIdx = b.revenue_cents === null && b.profit_cents === null ? null : i;
+								}}
+								onpointerleave={(e) => {
+									if (e.pointerType === 'mouse') activeBucketIdx = null;
+								}}
+							>
 								{#each geo.ticks as t}
 									<line
 										x1={geo.PAD.left}
-										x2={Math.max(320, chartWrapWidth) - geo.PAD.right}
+										x2={svgW - geo.PAD.right}
 										y1={geo.y(t)}
 										y2={geo.y(t)}
-										class="stroke-border/70"
+										class={t === 0 ? 'stroke-border' : 'stroke-border/60'}
 										stroke-width="1"
 									/>
 									<text
@@ -452,7 +514,7 @@
 										y={geo.y(t)}
 										text-anchor="end"
 										dominant-baseline="middle"
-										class="fill-muted-foreground text-[11px] font-bold tabular-nums"
+										class="fill-muted-foreground text-xs font-bold tabular-nums"
 									>
 										{compactRupiah(t)}
 									</text>
@@ -463,13 +525,30 @@
 										<text
 											x={geo.x(i)}
 											y={geo.H - 10}
-											text-anchor="middle"
-											class="fill-muted-foreground text-[11px] font-bold tabular-nums"
+											text-anchor={stats.buckets.length > 1 && i === 0
+												? 'start'
+												: stats.buckets.length > 1 && i === stats.buckets.length - 1 && data.period !== 'month'
+													? 'end'
+													: 'middle'}
+											class="text-xs tabular-nums {activeBucketIdx === i
+												? 'fill-foreground font-extrabold'
+												: 'fill-muted-foreground font-bold'}"
 										>
 											{b.label}
 										</text>
 									{/if}
 								{/each}
+
+								{#if activeBucketIdx !== null}
+									<line
+										x1={geo.x(activeBucketIdx)}
+										x2={geo.x(activeBucketIdx)}
+										y1={geo.PAD.top}
+										y2={geo.PAD.top + geo.plotH}
+										class="stroke-muted-foreground/50"
+										stroke-dasharray="3 3"
+									/>
+								{/if}
 
 								{#if showRevenue}
 									<path
@@ -513,7 +592,7 @@
 												<circle
 													cx={geo.x(i)}
 													cy={geo.y(b.revenue_cents)}
-													r={activeBucketIdx === i ? 5 : 3.5}
+													r={activeBucketIdx === i ? 5 : stats.buckets.length > 12 ? 2.5 : 3.5}
 													class="fill-card stroke-primary"
 													stroke-width="2"
 												/>
@@ -522,7 +601,7 @@
 												<circle
 													cx={geo.x(i)}
 													cy={geo.y(b.profit_cents)}
-													r={activeBucketIdx === i ? 5 : 3.5}
+													r={activeBucketIdx === i ? 5 : stats.buckets.length > 12 ? 2.5 : 3.5}
 													class="fill-card stroke-done"
 													stroke-width="2"
 												/>
@@ -531,7 +610,71 @@
 									{/if}
 								{/each}
 							</svg>
+
+							{#if activeBucket}
+								<div
+									role="status"
+									class="pointer-events-none absolute top-2 z-10 w-44 -translate-x-1/2 rounded-lg border border-border bg-card px-3 py-2 text-xs shadow-sm tabular-nums"
+									style="left: {tipLeft}px"
+								>
+									<p class="font-display text-sm font-bold text-foreground">
+										{activeBucket.full_label}
+									</p>
+									{#if tipZero}
+										<p class="mt-1 font-bold text-muted-foreground">Rp0 · 0 transaksi</p>
+									{:else}
+										<dl class="mt-1 space-y-0.5">
+											<div class="flex items-center justify-between gap-2">
+												<dt class="flex items-center gap-1 font-semibold text-muted-foreground">
+													<span class="size-2 rounded-full bg-primary" aria-hidden="true"></span>
+													Omzet
+												</dt>
+												<dd class="font-bold text-foreground">
+													{rupiah(activeBucket.revenue_cents ?? 0)}
+												</dd>
+											</div>
+											{#if activeBucket.profit_cents !== null}
+												<div class="flex items-center justify-between gap-2">
+													<dt class="flex items-center gap-1 font-semibold text-muted-foreground">
+														<span class="size-2 rounded-full bg-done" aria-hidden="true"></span>
+														Profit Bersih
+													</dt>
+													<dd class="font-bold text-done">
+														{rupiah(activeBucket.profit_cents)}
+													</dd>
+												</div>
+											{/if}
+											<div class="flex items-center justify-between gap-2 border-t border-border pt-0.5">
+												<dt class="font-semibold text-muted-foreground">Transaksi</dt>
+												<dd class="font-bold text-foreground">{activeBucket.transactions}</dd>
+											</div>
+										</dl>
+									{/if}
+								</div>
+							{/if}
 						</div>
+
+						<table class="sr-only">
+							<caption>Tabel omzet dan profit bersih</caption>
+							<thead>
+								<tr>
+									<th scope="col">Periode</th>
+									<th scope="col">Omzet</th>
+									<th scope="col">Profit Bersih</th>
+									<th scope="col">Transaksi</th>
+								</tr>
+							</thead>
+							<tbody>
+								{#each stats.buckets as b (b.id)}
+									<tr>
+										<td>{b.full_label}</td>
+										<td>{b.revenue_cents === null ? '-' : rupiah(b.revenue_cents)}</td>
+										<td>{b.profit_cents === null ? '-' : rupiah(b.profit_cents)}</td>
+										<td>{b.transactions}</td>
+									</tr>
+								{/each}
+							</tbody>
+						</table>
 					</section>
 
 					<!-- Menu Terlaris -->
@@ -620,23 +763,23 @@
 	</div>
 </main>
 
-{#if menuRes.data}
-	<OpenStoreStockModal
-		open={openModal}
-		menus={menuRes.data.items}
-		addons={menuRes.data.addons}
-		profitMode={adminCfgRes.data?.profit_mode ?? 'COGS'}
-		busy={togglingStore}
-		onClose={() => (openModal = false)}
-		onUseCurrentStock={async () => {
-			await setStoreMode('open');
+<OpenStoreStockModal
+	open={openModal}
+	menus={menuRes.data?.items ?? []}
+	addons={menuRes.data?.addons ?? []}
+	profitMode={adminCfgRes.data?.profit_mode ?? 'COGS'}
+	busy={togglingStore}
+	onClose={() => (openModal = false)}
+	onUseCurrentStock={async () => {
+		if (await setStoreMode('open')) {
 			openModal = false;
 			showToast('Kedai sekarang buka dengan stok saat ini.');
-		}}
-		onGoToDailyStock={async () => {
-			await setStoreMode('open');
+		}
+	}}
+	onGoToDailyStock={async () => {
+		if (await setStoreMode('open')) {
 			openModal = false;
 			await goto('/owner/products?tab=stock&edit=1');
-		}}
-	/>
-{/if}
+		}
+	}}
+/>

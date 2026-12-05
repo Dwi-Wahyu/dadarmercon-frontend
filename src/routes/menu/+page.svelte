@@ -165,7 +165,7 @@
 		<h1 class="flex-1 truncate font-display text-xl font-semibold">Menu</h1>
 	</header>
 
-	<div class="sticky top-16 z-20 border-b border-border/70 bg-background/95 pt-3 pb-2 backdrop-blur">
+	<div class="sticky top-16 z-20 border-b border-border/70 bg-background/95 pt-3 pb-3 backdrop-blur">
 		<div class="relative px-4">
 			<Search
 				class="pointer-events-none absolute top-1/2 left-8 size-5 -translate-y-1/2 text-muted-foreground"
@@ -193,14 +193,14 @@
 		</div>
 
 		{#if categoriesRes.loading}
-			<div class="mt-2 flex gap-2 overflow-x-auto px-4 py-1.5">
+			<div class="mt-3 flex gap-2 overflow-x-auto px-4">
 				{#each Array(4) as _}
 					<div class="h-11 w-24 shrink-0 animate-pulse rounded-full bg-muted/70"></div>
 				{/each}
 			</div>
 		{:else if categoriesRes.data}
 			<div
-				class="no-scrollbar mt-2 flex gap-2 overflow-x-auto px-4 py-1.5"
+				class="no-scrollbar mt-3 flex gap-2 overflow-x-auto px-4"
 				role="tablist"
 				aria-label="Kategori menu"
 			>
@@ -209,10 +209,10 @@
 					role="tab"
 					aria-selected={selectedCat === 'all'}
 					onclick={() => selectCategory('all')}
-					class="min-h-11 shrink-0 rounded-full border px-4 text-sm font-bold whitespace-nowrap transition-colors duration-150 {selectedCat ===
+					class="min-h-11 shrink-0 rounded-full px-4 text-sm font-bold whitespace-nowrap transition-colors duration-150 {selectedCat ===
 					'all'
-						? 'border-foreground bg-foreground text-white'
-						: 'border-border bg-card text-foreground shadow-[0_1px_0_0_var(--color-border)] hover:border-primary/40 hover:bg-primary/10'}"
+						? 'bg-foreground text-white'
+						: 'bg-card text-foreground hover:bg-primary/10'}"
 				>
 					Semua
 				</button>
@@ -222,10 +222,10 @@
 						role="tab"
 						aria-selected={selectedCat === cat.slug}
 						onclick={() => selectCategory(cat.slug)}
-						class="min-h-11 shrink-0 rounded-full border px-4 text-sm font-bold whitespace-nowrap transition-colors duration-150 {selectedCat ===
+						class="min-h-11 shrink-0 rounded-full px-4 text-sm font-bold whitespace-nowrap transition-colors duration-150 {selectedCat ===
 						cat.slug
-							? 'border-foreground bg-foreground text-white'
-							: 'border-border bg-card text-foreground shadow-[0_1px_0_0_var(--color-border)] hover:border-primary/40 hover:bg-primary/10'}"
+							? 'bg-foreground text-white'
+							: 'bg-card text-foreground hover:bg-primary/10'}"
 					>
 						{cat.label}
 					</button>
@@ -442,7 +442,7 @@
 														{@const addonLow = shared ? null : lowStockLabel(addonLeft)}
 														<li>
 															<label
-																class="flex min-h-12 cursor-pointer items-center gap-3 rounded-xl border-2 px-3 transition-colors duration-150 {addonOut
+																class="flex min-h-12 cursor-pointer items-center gap-3 rounded-xl border-2 px-3 transition-colors duration-150 has-[:focus-visible]:outline-3 has-[:focus-visible]:outline-ring {addonOut
 																	? 'cursor-not-allowed border-border bg-muted/60 text-muted-foreground'
 																	: on
 																		? 'border-primary bg-primary/5'
@@ -670,7 +670,7 @@
 									{@const addonLow = shared ? null : lowStockLabel(addonLeft)}
 									<li>
 										<label
-											class="flex min-h-12 cursor-pointer items-center gap-3 rounded-xl border-2 px-3 transition-colors duration-150 {addonOut
+											class="flex min-h-12 cursor-pointer items-center gap-3 rounded-xl border-2 px-3 transition-colors duration-150 has-[:focus-visible]:outline-3 has-[:focus-visible]:outline-ring {addonOut
 												? 'cursor-not-allowed border-border bg-muted/60 text-muted-foreground'
 												: on
 													? 'border-primary bg-primary/5'

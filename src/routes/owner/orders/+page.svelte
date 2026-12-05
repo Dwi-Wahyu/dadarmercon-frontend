@@ -10,7 +10,6 @@
 		Check,
 		ChefHat,
 		Clock3,
-		Eye,
 		Hand,
 		ImageOff,
 		Loader2,
@@ -313,10 +312,18 @@
 	{@const refundReq = o.disputes?.find(
 		(d) => d.type === 'refund' && (d.status === 'open' || d.status === 'reviewing')
 	)}
-	<!-- svelte-ignore a11y_click_events_have_key_events -->
+	<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 	<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 	<li
 		onclick={() => openDrawer(o)}
+		tabindex="0"
+		onkeydown={(e) => {
+			if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+				e.preventDefault();
+				openDrawer(o);
+			}
+		}}
+		aria-label="Buka rincian pesanan nomor {queueLabel(o.queue_number)} atas nama {o.customer_name}"
 		class="group flex shrink-0 cursor-pointer flex-col rounded-xl border bg-card p-4 transition-colors duration-150 {colId ===
 		'cancelled'
 			? 'border-border opacity-85 hover:border-primary/40'
@@ -340,18 +347,6 @@
 					{o.customer_name}
 				</p>
 			</div>
-
-			<button
-				type="button"
-				onclick={(e) => {
-					e.stopPropagation();
-					openDrawer(o);
-				}}
-				class="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-lg border border-border bg-background px-3 text-sm font-bold whitespace-nowrap text-foreground transition-colors hover:border-primary/50 hover:bg-primary/10"
-			>
-				<Eye class="size-3.5 text-primary" aria-hidden="true" />
-				Rincian
-			</button>
 		</div>
 
 		<!-- Baris 2 -->
